@@ -19,19 +19,37 @@ def get_user(request: Request):
     return request.session.get("user")
 
 
-def _zip_documents(entity_type: str, entity_ids: list[str], zip_name: str):
-    """Fetch all document files for the given entities and stream them as a ZIP."""
+def _zip_documents(entity_type, entity_ids: list[str], zip_name: str):
+    """Fetch all document files for the given entities and stream them as a ZIP.
+
+    ``entity_type`` may be a single string or a list of strings. Sales invoice
+    PDFs have historically been stored under either ``GSTSale`` or ``Invoice``
+    (depending on the upload path), so callers can pass both to catch all of them.
+    When an invoice has documents under more than one entity_type, only one copy
+    is included (de-duplicated per entity_id).
+    """
     if not entity_ids:
         return JSONResponse({"error": "No documents found for this month"}, 404)
+    entity_types = [entity_type] if isinstance(entity_type, str) else list(entity_type)
     rows = execute(
         "SELECT doc_id, entity_type, entity_id, doc_type, file_name, file_data "
-        "FROM document_files WHERE entity_type = %s AND entity_id = ANY(%s) "
-        "ORDER BY entity_id",
-        [entity_type, entity_ids],
+        "FROM document_files WHERE entity_type = ANY(%s) AND entity_id = ANY(%s) "
+        "ORDER BY entity_id, entity_type",
+        [entity_types, entity_ids],
         fetch=True,
     ) or []
     if not rows:
         return JSONResponse({"error": "No invoice documents uploaded for this month"}, 404)
+    # De-duplicate: one document per entity_id (first match wins, per ORDER BY)
+    seen_entities = set()
+    unique_rows = []
+    for r in rows:
+        eid = dict(r).get("entity_id")
+        if eid in seen_entities:
+            continue
+        seen_entities.add(eid)
+        unique_rows.append(r)
+    rows = unique_rows
     from routes.documents import _build_filename
     buf = io.BytesIO()
     used = {}
@@ -109,7 +127,7 @@ async def download_sales_zip(request: Request, month: str = ""):
         bills = [b for b in bills if str(b.get("InvoiceDate", ""))[:7] == month]
     ids = sorted({str(b.get("InvoiceNumber", "")).upper() for b in bills if b.get("InvoiceNumber")})
     label = month or "all"
-    return _zip_documents("GSTSale", ids, f"gst_output_sales_{label}.zip")
+    return _zip_documents(["GSTSale", "Invoice"], ids, f"gst_output_sales_{label}.zip")
 
 
 @router.get("/api/sales")
