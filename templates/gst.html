@@ -269,11 +269,19 @@ var salesDocMap = {};
 async function loadSales() {
     var res = await fetch('/gst/api/sales?month='+getMonth()); var data = await res.json();
     var sales = data.sales||[];
-    var docRes = await fetch('/documents/api/list?entity_type=GSTSale');
-    var docList = await docRes.json();
+    // Invoice PDFs are stored under either 'GSTSale' or 'Invoice' depending on
+    // where they were uploaded, so fetch both and merge (prefer GSTSale).
+    var docResults = await Promise.all([
+        fetch('/documents/api/list?entity_type=GSTSale').then(function(r){ return r.json(); }),
+        fetch('/documents/api/list?entity_type=Invoice').then(function(r){ return r.json(); })
+    ]);
     salesDocMap = {};
-    // list is newest-first — keep the first (latest) doc per invoice
-    docList.forEach(function(d){ if (!salesDocMap[d.entity_id]) salesDocMap[d.entity_id] = d; });
+    // 'Invoice' first so a 'GSTSale' doc overrides it; within each, list is
+    // newest-first so the first seen per invoice is the latest.
+    [].concat(docResults[1]||[], docResults[0]||[]).forEach(function(d){
+        var existing = salesDocMap[d.entity_id];
+        if (!existing || (d.entity_type === 'GSTSale' && existing.entity_type !== 'GSTSale')) salesDocMap[d.entity_id] = d;
+    });
     var tbody = document.getElementById('salesTable');
     if (sales.length) {
         var html = sales.map(function(b){

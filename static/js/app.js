@@ -405,7 +405,9 @@ function sortTableByColumn(table, colIdx, th) {
         var va = _sortCellValue(a.cells[colIdx]), vb = _sortCellValue(b.cells[colIdx]);
         var r;
         if (va.n !== null && vb.n !== null) r = va.n - vb.n;
-        else r = va.s < vb.s ? -1 : va.s > vb.s ? 1 : 0;
+        // natural/alphanumeric compare so "VIG-99" sorts before "VIG-129"
+        // (plain string compare would order them '1' < '9' => VIG-99 last)
+        else r = va.s.localeCompare(vb.s, undefined, { numeric: true, sensitivity: 'base' });
         return dir === 'asc' ? r : -r;
     }).forEach(function (r) { tbody.appendChild(r); });
     trailing.forEach(function (r) { tbody.appendChild(r); });  // keep totals row pinned at the bottom
