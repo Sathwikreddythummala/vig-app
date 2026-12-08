@@ -86,6 +86,15 @@
         .scan-prompt .sp-step{font-size:0.68rem;font-weight:700;color:#5E35B1;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px}
         .scan-prompt .sp-line{font-size:0.98rem;font-weight:600;color:#3E2723;line-height:1.55}
         .scan-prompt .sp-te,.scan-prompt .sp-hi{color:#5D4037}
+        .shots-preview{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 11px}
+        .shot-thumb{position:relative;border-radius:12px;border:2px dashed rgba(126,87,194,.4);background:rgba(126,87,194,.05);overflow:hidden;min-height:118px;display:flex;flex-direction:column}
+        .shot-thumb .thumb-img{flex:1;min-height:90px;background-size:cover;background-position:center;background-repeat:no-repeat;display:flex;align-items:center;justify-content:center;color:#b39ddb;font-size:1.9rem}
+        .shot-thumb.filled{border-style:solid;border-color:#43A047}
+        .shot-thumb .thumb-cap{font-size:.72rem;font-weight:600;color:#5D4037;text-align:center;padding:5px 4px;background:rgba(255,255,255,.6)}
+        .shot-thumb.filled .thumb-cap{color:#2E7D32;background:rgba(67,160,71,.12)}
+        .shot-thumb .thumb-cap .bi-check-circle-fill{display:none}
+        .shot-thumb.filled .thumb-cap .bi-check-circle-fill{display:inline}
+        .thumb-retake{position:absolute;top:5px;right:5px;font-size:.62rem;font-weight:600;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:8px;padding:3px 8px}
         @media(min-width:768px){.stat-row{grid-template-columns:repeat(4,1fr)}}
         /* Phones: prevent iOS zoom-on-focus (needs >=16px inputs) and grow tap targets */
         @media(max-width:767px){
@@ -134,14 +143,22 @@
                     <div class="sp-line sp-te" id="spTe">📄 రసీదు / ఛలాన్ ఫోటో తీయండి</div>
                     <div class="sp-line sp-hi" id="spHi">📄 रसीद / चालान की फोटो लें</div>
                 </div>
+                <div class="shots-preview">
+                    <div class="shot-thumb" id="thumbDoc">
+                        <div class="thumb-img" id="thumbDocImg"><i class="bi bi-camera"></i></div>
+                        <div class="thumb-cap"><i class="bi bi-check-circle-fill"></i> Receipt / Challan</div>
+                        <button type="button" class="thumb-retake" id="retakeDoc" onclick="retake('document')" hidden><i class="bi bi-arrow-repeat"></i> Retake</button>
+                    </div>
+                    <div class="shot-thumb" id="thumbOdo">
+                        <div class="thumb-img" id="thumbOdoImg"><i class="bi bi-camera"></i></div>
+                        <div class="thumb-cap"><i class="bi bi-check-circle-fill"></i> Vehicle reading</div>
+                        <button type="button" class="thumb-retake" id="retakeOdo" onclick="retake('odometer')" hidden><i class="bi bi-arrow-repeat"></i> Retake</button>
+                    </div>
+                </div>
                 <input type="file" accept="image/*" capture="environment" hidden id="shotInput" onchange="onEntryShot(this)">
-                <button type="button" class="btn btn-scan w-100 py-3" id="shotBtn" onclick="document.getElementById('shotInput').click()" style="font-size:1.05rem">
+                <button type="button" class="btn btn-scan w-100 py-3" id="shotBtn" onclick="mainAction()" style="font-size:1.05rem">
                     <i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>
                 </button>
-                <div class="scan-chips mt-2">
-                    <span class="scan-chip" id="chipDoc"><i class="bi bi-file-earmark-text"></i> Receipt / Challan <i class="bi bi-check-circle-fill scan-ok"></i></span>
-                    <span class="scan-chip" id="chipOdo"><i class="bi bi-speedometer2"></i> Vehicle reading <i class="bi bi-check-circle-fill scan-ok"></i></span>
-                </div>
             </div>
         </div>
         <div class="stat-row">
@@ -271,42 +288,90 @@
         document.getElementById('tab-'+name).classList.add('active');
     }
 
-    // ---- Guided 2-photo flow (receipt/challan, then vehicle reading), prompts in 3 languages ----
+    // ---- Scanner-style 2-photo flow: snap page 1, keep it aside, snap page 2, then process ----
     var entryFiles = { document: null, odometer: null };
     var entryStep = 'document';
     var entryBusy = false;
+    var pendingRetake = false;
     var PROMPTS = {
         document: {
-            step: 'Step 1 of 2',
+            step: 'Step 1 of 2', icon: 'bi-camera-fill',
             en: '📄 Take a photo of the receipt / challan',
             te: '📄 రసీదు / ఛలాన్ ఫోటో తీయండి',
             hi: '📄 रसीद / चालान की फोटो लें',
             btn: 'Take Receipt Photo',
         },
         odometer: {
-            step: 'Step 2 of 2',
+            step: 'Step 2 of 2', icon: 'bi-camera-fill',
             en: '🚚 Now take a photo of the vehicle meter reading',
             te: '🚚 ఇప్పుడు బండి (గాడి) రీడింగ్ ఫోటో తీయండి',
             hi: '🚚 अब गाड़ी की रीडिंग (मीटर) की फोटो लें',
             btn: 'Take Vehicle Reading Photo',
         },
+        ready: {
+            step: 'Both photos ready', icon: 'bi-magic',
+            en: '✅ Both photos taken — tap to process',
+            te: '✅ రెండు ఫోటోలు తీశారు — ప్రాసెస్ చేయండి',
+            hi: '✅ दोनों फोटो हो गए — प्रोसेस करें',
+            btn: 'Process & Save',
+        },
     };
-    function renderPrompt(step) {
-        var p = PROMPTS[step];
+    function renderPrompt(state) {
+        var p = PROMPTS[state];
         document.getElementById('scanPrompt').classList.remove('processing');
         document.getElementById('spStep').textContent = p.step;
         document.getElementById('spEn').textContent = p.en;
         document.getElementById('spTe').textContent = p.te;
         document.getElementById('spHi').textContent = p.hi;
-        var bt = document.getElementById('shotBtnText'); if (bt) bt.textContent = p.btn;
+        document.getElementById('shotBtn').innerHTML = '<i class="bi ' + p.icon + '"></i> <span id="shotBtnText">' + p.btn + '</span>';
+    }
+    function refreshUI() {
+        if (entryFiles.document && entryFiles.odometer) renderPrompt('ready');
+        else if (entryFiles.document) renderPrompt('odometer');
+        else renderPrompt('document');
+    }
+    // Show (or clear) a captured photo as a thumbnail "kept aside".
+    function setThumb(slot, blob) {
+        var id = slot === 'document' ? 'thumbDoc' : 'thumbOdo';
+        var box = document.getElementById(id);
+        var img = document.getElementById(id + 'Img');
+        var retake = document.getElementById(slot === 'document' ? 'retakeDoc' : 'retakeOdo');
+        if (box._url) { URL.revokeObjectURL(box._url); box._url = null; }
+        if (blob) {
+            var url = URL.createObjectURL(blob);
+            box._url = url;
+            img.style.backgroundImage = 'url(' + url + ')';
+            img.innerHTML = '';
+            box.classList.add('filled');
+            retake.hidden = false;
+        } else {
+            img.style.backgroundImage = '';
+            img.innerHTML = '<i class="bi bi-camera"></i>';
+            box.classList.remove('filled');
+            retake.hidden = true;
+        }
     }
     function entryReset() {
         entryFiles = { document: null, odometer: null };
         entryStep = 'document';
-        ['chipDoc','chipOdo'].forEach(function(id){ var c = document.getElementById(id); if (c) c.classList.remove('done'); });
-        var b = document.getElementById('shotBtn');
-        if (b) { b.disabled = false; b.innerHTML = '<i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>'; }
+        pendingRetake = false;
+        setThumb('document', null);
+        setThumb('odometer', null);
+        var b = document.getElementById('shotBtn'); if (b) b.disabled = false;
         renderPrompt('document');
+    }
+    // Main button: take the next missing photo, or process once both are in hand.
+    function mainAction() {
+        if (entryBusy) return;
+        if (entryFiles.document && entryFiles.odometer) { entryScanSave(); return; }
+        entryStep = (!entryFiles.document) ? 'document' : 'odometer';
+        pendingRetake = false;
+        document.getElementById('shotInput').click();
+    }
+    function retake(slot) {
+        if (entryBusy) return;
+        entryStep = slot; pendingRetake = true;
+        document.getElementById('shotInput').click();
     }
     // Shrink + straighten a phone photo before upload: faster, and far more readable for the AI.
     async function prepPhoto(file) {
@@ -327,18 +392,22 @@
         var f = (input.files && input.files[0]) || null;
         input.value = '';
         if (!f) return;
-        entryFiles[entryStep] = await prepPhoto(f);
-        document.getElementById(entryStep === 'document' ? 'chipDoc' : 'chipOdo').classList.add('done');
-        if (entryStep === 'document') {
+        var blob = await prepPhoto(f);
+        entryFiles[entryStep] = blob;
+        setThumb(entryStep, blob);          // keep it aside as a thumbnail
+        if (pendingRetake) { pendingRetake = false; refreshUI(); return; }
+        if (entryStep === 'document' && !entryFiles.odometer) {
             entryStep = 'odometer';
-            renderPrompt('odometer');   // ask for the vehicle reading next
+            refreshUI();                    // now ask for the vehicle reading
         } else {
-            entryScanSave();            // both photos in hand -> process
+            refreshUI();
+            entryScanSave();                // both photos in hand -> process
         }
     }
     // Both photos taken: one scan classifies the document, then saves to the right place.
     async function entryScanSave() {
         if (entryBusy) return;
+        if (!entryFiles.document || !entryFiles.odometer) { showToast('Take both photos first', 'danger'); return; }
         entryBusy = true;
         var btn = document.getElementById('shotBtn');
         var pr = document.getElementById('scanPrompt');
