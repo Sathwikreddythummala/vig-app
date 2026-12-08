@@ -119,6 +119,12 @@ SHEET_HEADERS = {
         "IncentiveID", "DriverID", "DriverName", "ForMonth", "Amount",
         "Description", "EnteredBy", "CreatedDate", "UpdatedDate",
     ],
+    "DeliveryChallans": [
+        "ChallanID", "EntryDate", "VehicleNumber", "DriverName",
+        "SiteName", "Area", "Qty", "DcNo",
+        "OutKM", "InKM", "TotalKM", "OutTime", "InTime",
+        "CreatedDate", "UpdatedDate",
+    ],
 }
 
 

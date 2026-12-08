@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, File, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from services.sheets_service import (
     get_all_records, find_row_by_id, append_row, update_row,
@@ -292,6 +292,9 @@ async def my_data(request: Request, month: str = ""):
     fuel_records = get_all_records("FuelEntries")
     diesel_entries = [f for f in fuel_records if str(f.get("DriverName", "")) == driver_name and month_start <= str(f.get("EntryDate", "")) < month_end]
     diesel_entries.sort(key=lambda x: str(x.get("EntryDate", "")), reverse=True)
+    challan_records = get_all_records("DeliveryChallans")
+    challan_entries = [r for r in challan_records if str(r.get("DriverName", "")) == driver_name and month_start <= str(r.get("EntryDate", "")) < month_end]
+    challan_entries.sort(key=lambda x: (str(x.get("EntryDate", "")), str(x.get("CreatedDate", ""))), reverse=True)
     total_salary = sum(float(e.get("Amount", 0) or 0) for e in salary_entries)
     total_advance = sum(float(e.get("Amount", 0) or 0) for e in advance_entries)
     total_meals = sum(float(e.get("Amount", 0) or 0) for e in meals_entries)
@@ -303,12 +306,285 @@ async def my_data(request: Request, month: str = ""):
         "advance_entries": advance_entries,
         "meals_entries": meals_entries,
         "diesel_entries": diesel_entries,
+        "challan_entries": challan_entries,
         "total_salary": total_salary,
         "total_advance": total_advance,
         "total_meals": total_meals,
         "month_diesel_litres": month_diesel_litres,
         "recent_expenses": month_expenses,
     }
+
+
+async def _collect_images(*files_labels):
+    """Read each (UploadFile, label) into (label, mime, base64) tuples."""
+    import base64
+    images = []
+    for f, label in files_labels:
+        if f is None:
+            continue
+        content = await f.read()
+        if not content:
+            continue
+        mime = (f.content_type or "image/jpeg").lower()
+        if "pdf" in mime or not mime.startswith("image/"):
+            mime = "image/jpeg"
+        images.append((label, mime, base64.standard_b64encode(content).decode()))
+    return images
+
+
+async def _vision_json(parts):
+    """Call Claude vision with the given content parts and parse the JSON reply.
+    Returns (data_dict, None) on success or (None, JSONResponse) on failure."""
+    from config import settings
+    import json as _json, httpx, re
+    body = {
+        "model": settings.OCR_MODEL,
+        "max_tokens": 600,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": parts}],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return None, JSONResponse({"error": f"Could not reach the scanning service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return None, JSONResponse({"error": f"Scan failed ({resp.status_code}): {detail}"}, 502)
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    except Exception:
+        return None, JSONResponse({"error": "Unexpected scan response"}, 502)
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return None, JSONResponse({"error": "Couldn't read the photo — please try again."}, 422)
+    try:
+        return _json.loads(m.group(0)), None
+    except Exception:
+        return None, JSONResponse({"error": "Couldn't read the photo — please try again."}, 422)
+
+
+def _scan_num(x):
+    try:
+        return round(float(x), 2) if x is not None and str(x).strip() != "" else ""
+    except Exception:
+        return ""
+
+
+def _scan_int(x):
+    try:
+        return int(round(float(str(x).replace(",", "")))) if x is not None and str(x).strip() != "" else ""
+    except Exception:
+        return ""
+
+
+@router.post("/api/entry/scan")
+async def scan_entry(
+    request: Request,
+    document: UploadFile | None = File(None),
+    odometer: UploadFile | None = File(None),
+):
+    """One scanner for the driver app. Read the DOCUMENT photo, let Claude decide
+    whether it is a delivery challan or a diesel/fuel receipt, and return the
+    right fields. The ODOMETER photo gives the dashboard km (Out KM for a trip,
+    KM reading for diesel). Saves nothing — the caller posts to the matching
+    save endpoint (/api/challan or /api/diesel)."""
+    user = get_driver_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Photo scanning isn't set up yet. Ask the office."}, 400)
+
+    images = await _collect_images((document, "document"), (odometer, "odometer"))
+    if not images:
+        return JSONResponse({"error": "Please take the document photo."}, 400)
+
+    parts = [{"type": "text", "text": (
+        "You are reading a photo a truck driver took. The DOCUMENT photo is EITHER a delivery "
+        "challan (DC) for a concrete/material delivery trip, OR a fuel/diesel receipt from a petrol "
+        "bunk. Occasionally a separate odometer (dashboard km) photo is also included. Each photo is "
+        "labelled below. First decide which kind of document it is, then extract its fields."
+    )}]
+    for label, mime, b64 in images:
+        parts.append({"type": "text", "text": f"--- {label.upper()} PHOTO ---"})
+        parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+    parts.append({"type": "text", "text": (
+        "Return ONLY a JSON object, no prose, no code fences:\n"
+        '{"doc_type": "challan|diesel", "date": "YYYY-MM-DD or null", "odometer_km": integer or null, '
+        '"site_name": "string or null", "area": "string or null", "qty": number or null, '
+        '"dc_no": "string or null", "out_time": "HH:MM 24h or null", '
+        '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, "rate": number or null, '
+        '"amount": number or null, "fuel_station": "string or null"}\n'
+        "doc_type: 'challan' when the document is a delivery challan / delivery note for a material or "
+        "concrete delivery (has a site/customer, quantity in m3, a DC number); 'diesel' when it is a "
+        "fuel/diesel purchase receipt from a petrol bunk (has litres, rate per litre, total amount, bunk name).\n"
+        "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
+        "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
+        "If doc_type is 'challan', fill site_name, area, qty (concrete m3), dc_no, out_time; leave the diesel fields null.\n"
+        "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
+        "Use null for anything not clearly readable. Numbers must be plain (no commas, currency symbols or units)."
+    )})
+
+    d, err = await _vision_json(parts)
+    if err:
+        return err
+
+    doc_type = str(d.get("doc_type", "")).strip().lower()
+    if doc_type not in ("challan", "diesel"):
+        # Fall back by shape when the model doesn't label it clearly.
+        doc_type = "challan" if (d.get("dc_no") or d.get("site_name") or d.get("qty")) else "diesel"
+    odo = _scan_int(d.get("odometer_km"))
+
+    if doc_type == "challan":
+        data = {
+            "date": d.get("date") or "",
+            "site_name": d.get("site_name") or "",
+            "area": d.get("area") or "",
+            "qty": _scan_num(d.get("qty")),
+            "dc_no": d.get("dc_no") or "",
+            "out_time": d.get("out_time") or "",
+            "out_km": odo,
+        }
+    else:
+        data = {
+            "date": d.get("date") or "",
+            "fuel_type": d.get("fuel_type") or "Diesel",
+            "litres": _scan_num(d.get("litres")),
+            "rate": _scan_num(d.get("rate")),
+            "amount": _scan_num(d.get("amount")),
+            "fuel_station": d.get("fuel_station") or "",
+            "kilometre": odo,
+        }
+    return {"success": True, "doc_type": doc_type, "data": data}
+
+
+@router.post("/api/scan")
+async def scan_diesel(
+    request: Request,
+    receipt: UploadFile | None = File(None),
+    odometer: UploadFile | None = File(None),
+):
+    """Read the diesel receipt photo (+ optional odometer photo) with AI vision
+    and return extracted fields for the driver to review before saving. Creates
+    nothing — the driver still taps Submit (which goes through /api/diesel)."""
+    user = get_driver_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Photo scanning isn't set up yet. Ask the office."}, 400)
+    import base64, json as _json, httpx, re
+
+    images = []
+    async def _add(f, label):
+        if f is None:
+            return
+        content = await f.read()
+        if not content:
+            return
+        mime = (f.content_type or "image/jpeg").lower()
+        if "pdf" in mime or not mime.startswith("image/"):
+            mime = "image/jpeg"
+        images.append((label, mime, base64.standard_b64encode(content).decode()))
+
+    await _add(receipt, "receipt")
+    await _add(odometer, "odometer")
+    if not images:
+        return JSONResponse({"error": "Please add at least the receipt photo."}, 400)
+
+    parts = [{"type": "text", "text": (
+        "You are reading photos a truck driver took to log a diesel fill. "
+        "There may be a RECEIPT photo and/or an ODOMETER (dashboard km) photo, each labelled below."
+    )}]
+    for label, mime, b64 in images:
+        parts.append({"type": "text", "text": f"--- {label.upper()} PHOTO ---"})
+        parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+    parts.append({"type": "text", "text": (
+        "Return ONLY a JSON object, no prose, no code fences:\n"
+        '{"date": "YYYY-MM-DD or null", "fuel_type": "Diesel|Petrol|AdBlue|null", '
+        '"litres": number or null, "rate": number or null, "amount": number or null, '
+        '"fuel_station": "string or null", "kilometre": integer or null}\n'
+        "From the RECEIPT: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
+        "litres is Volume(L), rate is Rs/L, amount is total Rs, fuel_station is the petrol-bunk name, fuel_type is the product. "
+        "From the ODOMETER: kilometre is the total odometer reading on the dashboard (digits only, ignore trip meters if a total is shown). "
+        "Use null for anything not clearly readable. Numbers must be plain (no commas or currency symbols)."
+    )})
+
+    body = {
+        "model": settings.OCR_MODEL,
+        "max_tokens": 500,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": parts}],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return JSONResponse({"error": f"Could not reach the scanning service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"error": f"Scan failed ({resp.status_code}): {detail}"}, 502)
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    except Exception:
+        return JSONResponse({"error": "Unexpected scan response"}, 502)
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return JSONResponse({"error": "Couldn't read the photo — please enter the details manually."}, 422)
+    try:
+        d = _json.loads(m.group(0))
+    except Exception:
+        return JSONResponse({"error": "Couldn't read the photo — please enter the details manually."}, 422)
+
+    def _num(x):
+        try:
+            return round(float(x), 2) if x is not None and str(x).strip() != "" else ""
+        except Exception:
+            return ""
+    def _int(x):
+        try:
+            return int(round(float(str(x).replace(",", "")))) if x is not None and str(x).strip() != "" else ""
+        except Exception:
+            return ""
+    out = {
+        "date": d.get("date") or "",
+        "fuel_type": d.get("fuel_type") or "Diesel",
+        "litres": _num(d.get("litres")),
+        "rate": _num(d.get("rate")),
+        "amount": _num(d.get("amount")),
+        "fuel_station": d.get("fuel_station") or "",
+        "kilometre": _int(d.get("kilometre")),
+    }
+    return {"success": True, "data": out}
 
 
 @router.post("/api/diesel")
@@ -361,3 +637,183 @@ async def add_diesel(request: Request):
                   f"Fuel Rs.{data.get('Amount',0)} ({status}) by driver {driver_name}",
                   user["email"])
     return {"success": True, "fuel_id": fid}
+
+
+# ---------------------------------------------------------------------------
+# Delivery Challan / Trip entry — challan photo + odometer (= Out KM).
+# In KM & Total KM auto-fill from the NEXT trip's Out KM for the same vehicle.
+# ---------------------------------------------------------------------------
+@router.post("/api/challan/scan")
+async def scan_challan(
+    request: Request,
+    challan: UploadFile | None = File(None),
+    odometer: UploadFile | None = File(None),
+):
+    """Read the delivery-challan photo (+ odometer photo for Out KM) with AI
+    vision and return extracted fields for the driver to review. Saves nothing."""
+    user = get_driver_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Photo scanning isn't set up yet. Ask the office."}, 400)
+    import base64, json as _json, httpx, re
+
+    images = []
+    async def _add(f, label):
+        if f is None:
+            return
+        content = await f.read()
+        if not content:
+            return
+        mime = (f.content_type or "image/jpeg").lower()
+        if "pdf" in mime or not mime.startswith("image/"):
+            mime = "image/jpeg"
+        images.append((label, mime, base64.standard_b64encode(content).decode()))
+
+    await _add(challan, "challan")
+    await _add(odometer, "odometer")
+    if not images:
+        return JSONResponse({"error": "Please add at least the delivery-challan photo."}, 400)
+
+    parts = [{"type": "text", "text": (
+        "You are reading photos a truck driver took for a delivery trip. "
+        "There may be a DELIVERY CHALLAN (DC) photo and/or an ODOMETER (dashboard km) photo, each labelled below."
+    )}]
+    for label, mime, b64 in images:
+        parts.append({"type": "text", "text": f"--- {label.upper()} PHOTO ---"})
+        parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+    parts.append({"type": "text", "text": (
+        "Return ONLY a JSON object, no prose, no code fences:\n"
+        '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
+        '"qty": number or null, "dc_no": "string or null", "out_time": "HH:MM 24h or null", '
+        '"out_km": integer or null}\n'
+        "From the DELIVERY CHALLAN: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
+        "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
+        "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, out_time is the dispatch time if printed. "
+        "From the ODOMETER: out_km is the total odometer reading on the dashboard (digits only, ignore trip meters if a total is shown). "
+        "Use null for anything not clearly readable. Numbers must be plain (no commas or units)."
+    )})
+
+    body = {
+        "model": settings.OCR_MODEL,
+        "max_tokens": 500,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": parts}],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return JSONResponse({"error": f"Could not reach the scanning service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"error": f"Scan failed ({resp.status_code}): {detail}"}, 502)
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    except Exception:
+        return JSONResponse({"error": "Unexpected scan response"}, 502)
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return JSONResponse({"error": "Couldn't read the challan — please enter the details manually."}, 422)
+    try:
+        d = _json.loads(m.group(0))
+    except Exception:
+        return JSONResponse({"error": "Couldn't read the challan — please enter the details manually."}, 422)
+
+    def _num(x):
+        try:
+            return round(float(x), 2) if x is not None and str(x).strip() != "" else ""
+        except Exception:
+            return ""
+    def _int(x):
+        try:
+            return int(round(float(str(x).replace(",", "")))) if x is not None and str(x).strip() != "" else ""
+        except Exception:
+            return ""
+    out = {
+        "date": d.get("date") or "",
+        "site_name": d.get("site_name") or "",
+        "area": d.get("area") or "",
+        "qty": _num(d.get("qty")),
+        "dc_no": d.get("dc_no") or "",
+        "out_time": d.get("out_time") or "",
+        "out_km": _int(d.get("out_km")),
+    }
+    return {"success": True, "data": out}
+
+
+@router.post("/api/challan")
+async def add_challan(request: Request):
+    user = get_driver_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    data = await request.json()
+    live = _live_driver(request)
+    driver_name = str(live.get("DriverName", "")).strip() if live else user.get("driver_name", "")
+    vehicle = str(live.get("AssignedVehicle", "")).strip() if live else user.get("assigned_vehicle", "")
+    if not vehicle:
+        return JSONResponse({"error": "No vehicle assigned to you. Ask the office."}, 400)
+    entry_date = data.get("Date") or datetime.now(_IST).strftime("%Y-%m-%d")
+    out_time = str(data.get("OutTime", "")).strip() or datetime.now(_IST).strftime("%H:%M")
+    out_km = str(data.get("OutKM", "")).strip()
+
+    # Auto-close the vehicle's most recent OPEN trip: its In KM = this Out KM.
+    closed_prev = False
+    records = get_all_records("DeliveryChallans")
+    opens = [r for r in records
+             if str(r.get("VehicleNumber", "")).strip() == vehicle
+             and not str(r.get("InKM", "")).strip()]
+    opens.sort(key=lambda r: (str(r.get("EntryDate", "")), str(r.get("CreatedDate", ""))))
+    if opens and out_km:
+        prev = opens[-1]
+        res = find_row_by_id("DeliveryChallans", prev.get("ChallanID", ""))
+        if res:
+            rn, ex = res
+            total = ""
+            try:
+                diff = int(round(float(out_km) - float(ex.get("OutKM") or 0)))
+                total = str(diff) if diff >= 0 else ""
+            except Exception:
+                total = ""
+            vals = {**ex, "InKM": out_km, "TotalKM": total, "InTime": out_time, "UpdatedDate": now_str()}
+            update_row("DeliveryChallans", rn, build_row("DeliveryChallans", vals))
+            closed_prev = True
+
+    cid = gen_id("DC")
+    vals = {
+        "ChallanID": cid,
+        "EntryDate": entry_date,
+        "VehicleNumber": vehicle,
+        "DriverName": driver_name,
+        "SiteName": str(data.get("SiteName", "")).strip(),
+        "Area": str(data.get("Area", "")).strip(),
+        "Qty": str(data.get("Qty", "")).strip(),
+        "DcNo": str(data.get("DcNo", "")).strip(),
+        "OutKM": out_km,
+        "InKM": "",
+        "TotalKM": "",
+        "OutTime": out_time,
+        "InTime": "",
+        "CreatedDate": now_str(),
+        "UpdatedDate": now_str(),
+    }
+    append_row("DeliveryChallans", build_row("DeliveryChallans", vals))
+    add_audit_log("CREATE", "DeliveryChallans", cid,
+                  f"Trip DC {vals['DcNo'] or '-'} to {vals['SiteName'] or '-'} by {driver_name} (Out KM {out_km or '-'})",
+                  user["email"])
+    return {"success": True, "challan_id": cid, "closed_prev": closed_prev}

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, File, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 import pandas as pd
 import io
@@ -26,6 +26,133 @@ async def fuel_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/auth/login-page")
     return templates.TemplateResponse(request=request, name="fuel.html", context={"user": user})
+
+
+def _match_vehicle_number(scanned: str) -> str:
+    """Map a scanned (often partial, e.g. '5749') vehicle number to a full
+    registered VehicleNumber. Returns '' if no confident match."""
+    if not scanned:
+        return ""
+    import re
+    norm = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
+    s = norm(scanned)
+    if not s:
+        return ""
+    vehicles = [str(v.get("VehicleNumber", "")) for v in get_all_records("Vehicles") if v.get("VehicleNumber")]
+    # 1) exact normalized match
+    for v in vehicles:
+        if norm(v) == s:
+            return v
+    # 2) scanned is a suffix/substring of a full number, or vice-versa
+    cands = [v for v in vehicles if s in norm(v) or norm(v).endswith(s)]
+    if len(cands) == 1:
+        return cands[0]
+    # 3) match on the trailing digit block (receipts often print only digits)
+    sd = re.sub(r"\D", "", s)
+    if sd:
+        digmatch = [v for v in vehicles if re.sub(r"\D", "", norm(v)).endswith(sd) or sd in re.sub(r"\D", "", norm(v))]
+        if len(digmatch) == 1:
+            return digmatch[0]
+    return ""
+
+
+@router.post("/api/scan")
+async def scan_receipt(request: Request, file: UploadFile = File(...)):
+    """Read a fuel-receipt photo with AI vision and return extracted fields for
+    the user to review before saving. Does NOT create any entry."""
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Receipt scanning isn't configured yet. Add ANTHROPIC_API_KEY to the server environment."}, 400)
+    content = await file.read()
+    if not content:
+        return JSONResponse({"error": "Empty file"}, 400)
+    mime = (file.content_type or "image/jpeg").lower()
+    if "pdf" in mime:
+        return JSONResponse({"error": "Please upload a photo/image of the receipt (JPG/PNG), not a PDF."}, 400)
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    import base64, json as _json, httpx, re
+    b64 = base64.standard_b64encode(content).decode()
+    prompt = (
+        "You are reading a photo of an Indian fuel-station receipt (petrol bunk). "
+        "Extract these fields and return ONLY a JSON object, no prose, no code fences:\n"
+        '{"date": "YYYY-MM-DD or null", "vehicle_number": "string or null", '
+        '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, '
+        '"rate": number or null, "amount": number or null, "fuel_station": "string or null"}\n'
+        "Rules: Dates on these receipts are DD/MM/YY or DD/MM/YYYY (Indian format); "
+        "convert to YYYY-MM-DD (two-digit year YY means 20YY). "
+        "vehicle_number: copy exactly what's printed next to 'Vehicle No' (may be only digits like 5749). "
+        "litres is the Volume(L); amount is Amount(Rs); rate is Rate(Rs/L). "
+        "Use null for anything not clearly readable. Numbers must be plain (no commas or currency symbols)."
+    )
+    body = {
+        "model": settings.OCR_MODEL,
+        "max_tokens": 500,
+        "output_config": {"effort": "low"},
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
+                {"type": "text", "text": prompt},
+            ],
+        }],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return JSONResponse({"error": f"Could not reach the OCR service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"error": f"OCR failed ({resp.status_code}): {detail}"}, 502)
+    # pull the text block(s) out of the Messages API response
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    except Exception:
+        return JSONResponse({"error": "Unexpected OCR response format"}, 502)
+    # strip code fences if the model added them, then find the JSON object
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return JSONResponse({"error": "Couldn't read the receipt — please enter the details manually.", "raw": text[:300]}, 422)
+    try:
+        data = _json.loads(m.group(0))
+    except Exception:
+        return JSONResponse({"error": "Couldn't parse the scanned details — please enter manually.", "raw": text[:300]}, 422)
+    scanned_vehicle = (data.get("vehicle_number") or "")
+    matched = _match_vehicle_number(scanned_vehicle)
+    def _num(x):
+        try:
+            return round(float(x), 2) if x is not None and str(x) != "" else ""
+        except Exception:
+            return ""
+    out = {
+        "date": data.get("date") or "",
+        "vehicle_scanned": scanned_vehicle,
+        "vehicle_number": matched,          # '' if no confident match
+        "fuel_type": data.get("fuel_type") or "Diesel",
+        "litres": _num(data.get("litres")),
+        "rate": _num(data.get("rate")),
+        "amount": _num(data.get("amount")),
+        "fuel_station": data.get("fuel_station") or "",
+    }
+    return {"success": True, "data": out}
 
 
 def _is_admin(user) -> bool:

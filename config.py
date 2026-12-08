@@ -32,6 +32,9 @@ class Settings:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
     SESSION_MAX_AGE: int = 60 * 60 * 24 * 365  # 1 year — session persists until explicit logout
     FAST2SMS_API_KEY: str = os.getenv("FAST2SMS_API_KEY", "")
+    # AI Vision OCR for scanning fuel receipts (Anthropic Claude)
+    ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
+    OCR_MODEL: str = os.getenv("OCR_MODEL", "claude-haiku-5-5")
 
 
 settings = Settings()

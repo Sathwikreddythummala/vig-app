@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Fuel Management - Vigneshwara Enterprises{% endblock %}
 {% block page_title %}Fuel Management{% endblock %}
+{% block head %}
+<style>
+.scan-filled { border-color:#4CAF50 !important; box-shadow:0 0 0 2px rgba(76,175,80,0.25) !important; }
+</style>
+{% endblock %}
 {% block content %}
 <div class="row g-3 mb-4">
     <div class="col-xl col-lg-4 col-md-6"><div class="glass-card stat-card animate-in"><div class="stat-icon bg-expense"><i class="bi bi-fuel-pump"></i></div><div class="stat-info"><small>Today's Fuel</small><h3 id="statToday">₹0</h3></div></div></div>
@@ -34,6 +39,8 @@
         <div class="d-flex gap-2">
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelPDF()"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
+            <button class="btn btn-outline-success btn-sm viewer-hide" id="scanBtn" onclick="document.getElementById('scanFile').click()"><i class="bi bi-camera"></i> Scan Receipt</button>
+            <input type="file" id="scanFile" accept="image/*" capture="environment" style="display:none" onchange="onScanFile(this)">
             <button class="btn btn-warning btn-sm viewer-hide" data-bs-toggle="modal" data-bs-target="#fuelModal" onclick="resetFuelForm()"><i class="bi bi-plus-lg"></i> Add Fuel Entry</button>
         </div>
     </div>
@@ -74,6 +81,9 @@
             <div class="modal-body">
                 <form id="fuelForm">
                     <input type="hidden" id="fuelId">
+                    <div id="scanBanner" class="alert alert-success py-2 mb-3 d-none">
+                        <i class="bi bi-stars"></i> <span id="scanBannerText">Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.</span>
+                    </div>
                     <div class="row g-3">
                         <div class="col-md-3"><label class="form-label">Date *</label><input type="date" class="form-control glass-input" id="fDate" required></div>
                         <div class="col-md-3"><label class="form-label">Vehicle *</label><select class="form-select glass-input searchable" id="fVehicle" required onchange="autoFillDriver()"><option value="">-- Select --</option></select></div>
@@ -226,7 +236,78 @@ function resetFuelForm() {
     document.getElementById('fDate').value = todayLocal();
     document.getElementById('fPayStatus').value = 'Paid';
     document.getElementById('fAmount').dataset.userEdited = '';  // let litres auto-fill amount again
+    clearScanUI();
     onPayStatusChange();
+}
+
+// ---- Scan Receipt (AI Vision OCR) ----
+function clearScanUI() {
+    var b = document.getElementById('scanBanner');
+    if (b) b.classList.add('d-none');
+    ['fDate','fVehicle','fFuelType','fLitres','fAmount','fStation'].forEach(function(id){
+        var el = document.getElementById(id); if (!el) return;
+        el.classList.remove('scan-filled');
+        if (el._ss && el._ss.input) el._ss.input.classList.remove('scan-filled');
+    });
+}
+
+async function onScanFile(input) {
+    var f = input.files && input.files[0];
+    input.value = '';  // allow re-selecting the same file later
+    if (!f) return;
+    var btn = document.getElementById('scanBtn');
+    var orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading receipt…';
+    try {
+        var fd = new FormData();
+        fd.append('file', f);
+        var res = await fetch('/fuel/api/scan', { method: 'POST', body: fd });
+        var json = await res.json();
+        if (!res.ok || !json.success) {
+            showToast((json && json.error) || 'Could not read the receipt', 'danger');
+            return;
+        }
+        prefillFromScan(json.data);
+    } catch (e) {
+        showToast('Scan failed: ' + e, 'danger');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+    }
+}
+
+function prefillFromScan(d) {
+    resetFuelForm();              // start clean (also hides banner/highlights)
+    var hl = function(id){ var el=document.getElementById(id); if(!el) return; el.classList.add('scan-filled'); if(el._ss && el._ss.input) el._ss.input.classList.add('scan-filled'); };
+    if (d.date) { document.getElementById('fDate').value = d.date; hl('fDate'); }
+    if (d.fuel_type) { document.getElementById('fFuelType').value = d.fuel_type; hl('fFuelType'); }
+    if (d.litres !== '' && d.litres != null) { document.getElementById('fLitres').value = d.litres; hl('fLitres'); }
+    if (d.amount !== '' && d.amount != null) {
+        var amt = document.getElementById('fAmount');
+        amt.value = d.amount; amt.dataset.userEdited = '1';  // keep scanned amount, don't overwrite from litres
+        hl('fAmount');
+    }
+    if (d.fuel_station) { document.getElementById('fStation').value = d.fuel_station; hl('fStation'); }
+
+    var note = '';
+    var fv = document.getElementById('fVehicle');
+    if (d.vehicle_number) {
+        fv.value = d.vehicle_number;
+        autoFillDriver(); hl('fVehicle');
+    } else if (d.vehicle_scanned) {
+        note = ' Receipt showed vehicle "' + d.vehicle_scanned + '" — couldn\'t match it, please pick the vehicle.';
+    } else {
+        note = ' No vehicle on the receipt — please select one.';
+    }
+    // refresh the searchable-dropdown widget so its text box reflects the set value
+    if (fv._ss && fv._ss.refresh) { try { fv._ss.refresh(); } catch(e){} }
+
+    document.getElementById('scanBannerText').innerHTML =
+        'Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.' +
+        (note ? '<br><span class="text-danger">' + note + '</span>' : '');
+    document.getElementById('scanBanner').classList.remove('d-none');
+    bootstrap.Modal.getOrCreateInstance(fuelModalEl).show();
 }
 
 function editFuel(fid) {

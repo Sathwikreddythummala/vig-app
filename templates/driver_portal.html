@@ -51,6 +51,36 @@
         .entry-credit{background:#E53935;color:#fff;font-size:0.68rem;padding:1px 7px;border-radius:10px;margin-left:6px;font-weight:600}
         .toast-container{position:fixed;top:0;right:0;padding:12px;z-index:9999}
         .toast{background:rgba(255,253,231,0.95)!important;border-radius:12px!important;border:1px solid rgba(255,255,255,0.4)!important}
+        .scan-card{background:rgba(255,255,255,0.35);border:1.5px dashed rgba(255,193,7,0.7);border-radius:12px;padding:12px;margin-bottom:6px}
+        .scan-title{font-weight:600;font-size:0.85rem;color:#6D4C41;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+        .scan-actions{display:flex;gap:8px}
+        .scan-pick{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;background:rgba(255,255,255,0.55);border:1px solid rgba(255,213,79,0.5);border-radius:10px;padding:12px 6px;font-size:0.72rem;color:#5D4037;cursor:pointer;text-align:center}
+        .scan-pick i.bi-receipt,.scan-pick i.bi-speedometer2{font-size:1.3rem;color:#8D6E63}
+        .scan-pick.picked{border-color:#43A047;background:rgba(102,187,106,0.14)}
+        .scan-pick.picked i.bi-receipt,.scan-pick.picked i.bi-speedometer2{color:#43A047}
+        .scan-ok{color:#43A047;font-size:0.95rem;display:none}
+        .scan-pick.picked .scan-ok{display:inline}
+        .btn-scan{background:linear-gradient(135deg,#7E57C2,#5E35B1);color:#fff;font-weight:600;border-radius:10px;border:none;padding:11px}
+        .btn-scan:hover{color:#fff}
+        .btn-scan:disabled{opacity:0.45}
+        .scan-hint{font-size:0.7rem;color:#8D6E63;margin-top:7px;text-align:center}
+        .scan-filled{border-color:#43A047!important;box-shadow:0 0 0 3px rgba(102,187,106,0.25)!important;background:rgba(102,187,106,0.10)!important}
+        .scan-chips{display:flex;gap:8px;margin-top:8px}
+        .scan-chip{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;background:rgba(255,255,255,0.55);border:1px solid rgba(255,213,79,0.5);border-radius:10px;padding:9px 6px;font-size:0.72rem;color:#8D6E63}
+        .scan-chip i.bi-receipt,.scan-chip i.bi-speedometer2{font-size:1rem}
+        .scan-chip.done{border-color:#43A047;background:rgba(102,187,106,0.14);color:#43A047}
+        .scan-chip .scan-ok{display:none}
+        .scan-chip.done .scan-ok{display:inline}
+        .shot-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 2px}
+        .shot-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px dashed rgba(126,87,194,0.55);border-radius:14px;background:rgba(126,87,194,0.07);padding:16px 8px;color:#4527A0;font-weight:600;min-height:102px;transition:.15s}
+        .shot-btn:active{transform:scale(0.98)}
+        .shot-btn i.shot-ico{font-size:1.7rem;color:#5E35B1}
+        .shot-btn .shot-label{font-size:0.86rem;line-height:1.1}
+        .shot-btn .shot-state{font-size:0.68rem;color:#7E57C2;font-weight:500}
+        .shot-btn:disabled{opacity:0.55}
+        .shot-btn.done{border-style:solid;border-color:#43A047;background:rgba(67,160,71,0.12);color:#2E7D32}
+        .shot-btn.done i.shot-ico{color:#2E7D32}
+        .shot-btn.done .shot-state{color:#2E7D32}
         @media(min-width:768px){.stat-row{grid-template-columns:repeat(4,1fr)}}
         /* Phones: prevent iOS zoom-on-focus (needs >=16px inputs) and grow tap targets */
         @media(max-width:767px){
@@ -90,67 +120,26 @@
             <button class="btn btn-sm btn-outline-secondary" onclick="changeMonth(1)" style="border-radius:8px"><i class="bi bi-chevron-right"></i></button>
             <span class="text-muted small ms-1" id="monthLabel"></span>
         </div>
+        <div class="glass" id="entryFormCard">
+            <h6 class="mb-3"><i class="bi bi-camera-fill"></i> New Entry</h6>
+            <div class="scan-card mb-0">
+                <div class="scan-title"><i class="bi bi-magic"></i> Snap &amp; auto-save</div>
+                <input type="file" accept="image/*" capture="environment" hidden id="shotDocInput" onchange="onEntryShot(this)">
+                <button type="button" class="btn btn-scan w-100 py-3" id="shotDoc" onclick="document.getElementById('shotDocInput').click()" style="font-size:1.05rem">
+                    <i class="bi bi-camera-fill"></i> <span id="shotDocText">Take Photo</span>
+                </button>
+                <div class="scan-hint" id="scanHint">Photo the <b>challan</b> or the <b>fuel receipt</b>. Claude AI reads it, decides which it is, and saves automatically.</div>
+            </div>
+        </div>
         <div class="stat-row">
             <div class="stat-box"><small>Salary</small><h4 id="statSalary">₹0</h4></div>
             <div class="stat-box"><small>Advance</small><h4 id="statAdvance">₹0</h4></div>
             <div class="stat-box"><small>Meals</small><h4 id="statMeals">₹0</h4></div>
             <div class="stat-box"><small>Diesel</small><h4 id="statDiesel">0 L</h4></div>
         </div>
-        <div class="glass" id="dieselFormCard">
-            <h6 class="mb-3"><i class="bi bi-fuel-pump"></i> Add Diesel Entry</h6>
-            <form id="dieselForm">
-                <div class="row g-2">
-                    <div class="col-6">
-                        <label class="form-label">Date</label>
-                        <input type="date" class="form-control glass-input" id="dslDate">
-                    </div>
-                    <div class="col-6">
-                        <label class="form-label">Vehicle</label>
-                        <input type="text" class="form-control glass-input" id="dslVehicle" readonly style="font-weight:700;background:rgba(255,213,79,0.2)!important">
-                    </div>
-                    <div class="col-4">
-                        <label class="form-label">Amount (₹) *</label>
-                        <input type="number" class="form-control glass-input" id="dslAmount" required min="0" step="0.01" placeholder="₹">
-                    </div>
-                    <div class="col-4">
-                        <label class="form-label">Litres</label>
-                        <input type="number" class="form-control glass-input" id="dslLitres" min="0" step="0.01" placeholder="L">
-                    </div>
-                    <div class="col-4">
-                        <label class="form-label">KM Reading</label>
-                        <input type="number" class="form-control glass-input" id="dslKM" min="0" placeholder="KM">
-                    </div>
-                    <div class="col-6">
-                        <label class="form-label">Fuel Type</label>
-                        <select class="form-select glass-input" id="dslFuelType">
-                            <option>Diesel</option><option>AdBlue</option><option>Engine Oil</option><option>Coolant</option>
-                        </select>
-                    </div>
-                    <div class="col-6">
-                        <label class="form-label">Payment Mode</label>
-                        <select class="form-select glass-input" id="dslPayMode">
-                            <option>Cash</option><option>UPI</option><option>Card</option><option>Company Account</option>
-                        </select>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label">Payment</label>
-                        <div class="d-flex gap-2">
-                            <button type="button" class="btn flex-fill pay-pill active" data-kind="paid" id="payPaidBtn" onclick="setPayStatus('Paid')"><i class="bi bi-cash"></i> Paid now</button>
-                            <button type="button" class="btn flex-fill pay-pill" data-kind="unpaid" id="payUnpaidBtn" onclick="setPayStatus('Unpaid')"><i class="bi bi-hourglass-split"></i> Katha</button>
-                        </div>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label" id="dslStationLabel">Fuel Station (optional)</label>
-                        <input type="text" class="form-control glass-input" id="dslStation" placeholder="Station name">
-                    </div>
-                    <div class="col-12">
-                        <button type="button" class="btn btn-gold w-100" onclick="submitDiesel()"><i class="bi bi-check-lg"></i> Submit Diesel Entry</button>
-                    </div>
-                </div>
-            </form>
-        </div>
         <div class="tab-btns">
             <div class="tab-btn active" onclick="showTab('diesel')"><i class="bi bi-fuel-pump"></i> Diesel</div>
+            <div class="tab-btn" onclick="showTab('trips')"><i class="bi bi-file-earmark-text"></i> Trips</div>
             <div class="tab-btn" onclick="showTab('salary')"><i class="bi bi-cash"></i> Salary</div>
             <div class="tab-btn" onclick="showTab('advance')"><i class="bi bi-arrow-up-circle"></i> Advance</div>
             <div class="tab-btn" onclick="showTab('meals')"><i class="bi bi-cup-hot"></i> Meals</div>
@@ -159,6 +148,10 @@
         <div class="glass tab-content-area active" id="tab-diesel">
             <h6 class="mb-2"><i class="bi bi-fuel-pump"></i> Diesel Entries</h6>
             <div id="dieselList"><div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm text-warning"></div></div></div>
+        </div>
+        <div class="glass tab-content-area" id="tab-trips">
+            <h6 class="mb-2"><i class="bi bi-file-earmark-text"></i> Trips (Delivery Challans)</h6>
+            <div id="challanList"></div>
         </div>
         <div class="glass tab-content-area" id="tab-salary">
             <h6 class="mb-2"><i class="bi bi-cash"></i> Salary History</h6>
@@ -183,23 +176,12 @@
     // Local-timezone date (never toISOString/UTC — it shows yesterday after midnight IST)
     function todayLocal(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
     function thisMonthLocal(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+    function nowTimeLocal(){ var d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
     var assignedVehicle = '{{ user.assigned_vehicle }}';
-    var payStatus = 'Paid';
-    document.getElementById('dslDate').value = todayLocal();
-
-    function setPayStatus(s){
-        payStatus = s;
-        document.getElementById('payPaidBtn').classList.toggle('active', s==='Paid');
-        document.getElementById('payUnpaidBtn').classList.toggle('active', s==='Unpaid');
-        document.getElementById('dslStationLabel').innerHTML = (s==='Unpaid')
-            ? 'Fuel Station <span style="color:#E53935">*</span> <small class="text-muted">(katha — who is it owed to)</small>'
-            : 'Fuel Station (optional)';
-    }
 
     if('serviceWorker' in navigator){ navigator.serviceWorker.register('/driver-portal/sw.js', {scope:'/driver-portal/'}).catch(function(){}); }
 
     document.addEventListener('DOMContentLoaded', function() {
-        document.getElementById('dslVehicle').value = assignedVehicle || 'Not assigned';
         document.getElementById('selectedMonth').value = thisMonthLocal();
         loadMyData();
     });
@@ -227,15 +209,14 @@
             document.getElementById('assignedVehicleText').textContent = 'Vehicle: ' + (d.AssignedVehicle||'Not assigned') + ' | Salary: ₹' + Number(d.Salary||0).toLocaleString('en-IN');
             var veh = d.AssignedVehicle || '--';
             document.getElementById('vehicleBadge').textContent = veh.slice(-4) || '--';
-            // Keep the diesel form's vehicle in sync with the live assignment
-            // (not the session value captured at login).
+            // Keep the live vehicle assignment in sync (not the session value at login).
             assignedVehicle = d.AssignedVehicle || assignedVehicle;
-            document.getElementById('dslVehicle').value = d.AssignedVehicle || 'Not assigned';
             document.getElementById('statSalary').textContent = '₹' + Number(d.Salary||0).toLocaleString('en-IN');
             document.getElementById('statAdvance').textContent = '₹' + Number(data.total_advance||0).toLocaleString('en-IN');
             document.getElementById('statMeals').textContent = '₹' + Number(data.total_meals||0).toLocaleString('en-IN');
             document.getElementById('statDiesel').textContent = Number(data.month_diesel_litres||0).toLocaleString('en-IN') + ' L';
             renderFuelEntries('dieselList', data.diesel_entries||[]);
+            renderChallans('challanList', data.challan_entries||[]);
             renderExpenseEntries('salaryList', data.salary_entries||[]);
             renderExpenseEntries('advanceList', data.advance_entries||[]);
             renderExpenseEntries('mealsList', data.meals_entries||[]);
@@ -277,37 +258,94 @@
         document.getElementById('tab-'+name).classList.add('active');
     }
 
-    async function submitDiesel() {
-        var amount = document.getElementById('dslAmount').value;
-        if (!amount || parseFloat(amount) <= 0) { showToast('Enter amount','danger'); return; }
-        var station = document.getElementById('dslStation').value.trim();
-        if (payStatus === 'Unpaid' && !station) { showToast('Enter the fuel station for credit diesel','danger'); return; }
-        var payload = {
-            Date: document.getElementById('dslDate').value,
-            VehicleNumber: document.getElementById('dslVehicle').value,
-            Amount: parseFloat(amount),
-            Litres: document.getElementById('dslLitres').value,
-            Kilometre: document.getElementById('dslKM').value,
-            FuelType: document.getElementById('dslFuelType').value,
-            PaymentMode: document.getElementById('dslPayMode').value,
-            FuelStation: station,
-            PaymentStatus: payStatus,
-        };
+    // ---- One photo: AI decides whether it's a challan or a fuel receipt, then saves ----
+    var entryBusy = false;
+    function onEntryShot(input) {
+        var f = (input.files && input.files[0]) || null;
+        input.value = '';
+        if (!f) return;
+        entryScanSave(f);
+    }
+    function entryResetBtn() {
+        var b = document.getElementById('shotDoc');
+        if (b) { b.disabled = false; b.innerHTML = '<i class="bi bi-camera-fill"></i> <span id="shotDocText">Take Photo</span>'; }
+        var h = document.getElementById('scanHint');
+        if (h) h.innerHTML = 'Photo the <b>challan</b> or the <b>fuel receipt</b>. Claude AI reads it, decides which it is, and saves automatically.';
+    }
+    // One scan classifies the single photo, then we save to the right place.
+    async function entryScanSave(file) {
+        if (entryBusy) return;
+        entryBusy = true;
+        var btn = document.getElementById('shotDoc');
+        var h = document.getElementById('scanHint');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading photo…';
         try {
-            var res = await fetch('/driver-portal/api/diesel', {
-                method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
-            });
+            var fd = new FormData();
+            fd.append('document', file);
+            var res = await fetch('/driver-portal/api/entry/scan', { method: 'POST', body: fd });
             var data = await res.json();
-            if (data.success) {
-                showToast('Diesel entry added!','success');
-                document.getElementById('dslAmount').value = '';
-                document.getElementById('dslLitres').value = '';
-                document.getElementById('dslKM').value = '';
-                document.getElementById('dslStation').value = '';
-                setPayStatus('Paid');
-                loadMyData();
-            } else { showToast(data.error||'Failed','danger'); }
-        } catch(err) { showToast('Network error','danger'); }
+            if (!data.success) { showToast(data.error || 'Could not read the photo — try again', 'danger'); return; }
+            var t = data.doc_type, d = data.data;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Saving ' + (t === 'challan' ? 'trip' : 'diesel') + '…';
+            if (t === 'challan') {
+                if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); return; }
+                var cpayload = {
+                    Date: d.date || todayLocal(),
+                    DcNo: d.dc_no || '',
+                    SiteName: d.site_name || '',
+                    Area: d.area || '',
+                    Qty: d.qty || '',
+                    OutKM: d.out_km || '',
+                    OutTime: d.out_time || nowTimeLocal(),
+                };
+                var csres = await fetch('/driver-portal/api/challan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cpayload) });
+                var csdata = await csres.json();
+                if (csdata.success) {
+                    showToast('🚚 Trip saved' + (d.site_name ? ': ' + d.site_name : '') + (d.out_km ? ' · Out KM ' + d.out_km : '') + (csdata.closed_prev ? " · prev In KM filled" : ''), 'success');
+                    loadMyData();
+                } else { showToast(csdata.error || 'Save failed', 'danger'); }
+            } else {
+                if (!d.amount || parseFloat(d.amount) <= 0) { showToast("Couldn't read the amount — try again", 'danger'); return; }
+                var fpayload = {
+                    Date: d.date || todayLocal(),
+                    Amount: parseFloat(d.amount),
+                    Litres: d.litres || '',
+                    Kilometre: d.kilometre || '',
+                    FuelType: d.fuel_type || 'Diesel',
+                    PaymentMode: 'Cash',
+                    FuelStation: d.fuel_station || '',
+                    PaymentStatus: 'Paid',
+                };
+                var fsres = await fetch('/driver-portal/api/diesel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fpayload) });
+                var fsdata = await fsres.json();
+                if (fsdata.success) {
+                    showToast('⛽ Diesel saved: ₹' + d.amount + (d.litres ? ' · ' + d.litres + 'L' : '') + (d.kilometre ? ' · ' + d.kilometre + ' km' : ''), 'success');
+                    loadMyData();
+                } else { showToast(fsdata.error || 'Save failed', 'danger'); }
+            }
+        } catch (err) { showToast('Scan / save failed', 'danger'); }
+        finally { entryBusy = false; entryResetBtn(); }
+    }
+    function renderChallans(containerId, entries) {
+        var el = document.getElementById(containerId);
+        if (!entries.length) { el.innerHTML = '<div class="text-center text-muted py-3" style="font-size:0.85rem">No trips yet</div>'; return; }
+        el.innerHTML = entries.map(function(e) {
+            var km = [];
+            if (e.OutKM) km.push('Out ' + e.OutKM);
+            if (e.InKM) km.push('In ' + e.InKM);
+            if (e.TotalKM) km.push('(' + e.TotalKM + ' km)');
+            var meta = [];
+            if (e.Area) meta.push(e.Area);
+            if (e.Qty) meta.push(e.Qty + ' m³');
+            if (e.DcNo) meta.push('DC ' + e.DcNo);
+            var open = !String(e.InKM || '').trim() ? '<span class="entry-credit" style="background:#FB8C00">OPEN</span>' : '';
+            var times = (e.OutTime || '') + (e.InTime ? ' – ' + e.InTime : '');
+            return '<div class="entry-row">' +
+                '<div><div class="entry-desc">' + (e.SiteName || 'Trip') + open + '</div>' +
+                '<div class="entry-date">' + (e.EntryDate || '') + (meta.length ? ' | ' + meta.join(', ') : '') + (km.length ? ' | ' + km.join(' ') : '') + '</div></div>' +
+                '<div class="entry-amt" style="font-size:0.8rem">' + times + '</div></div>';
+        }).join('');
     }
 
     function showToast(msg, type) {
