@@ -81,6 +81,11 @@
         .shot-btn.done{border-style:solid;border-color:#43A047;background:rgba(67,160,71,0.12);color:#2E7D32}
         .shot-btn.done i.shot-ico{color:#2E7D32}
         .shot-btn.done .shot-state{color:#2E7D32}
+        .scan-prompt{background:rgba(94,53,177,0.08);border:1px solid rgba(126,87,194,0.28);border-radius:12px;padding:11px 12px;margin-bottom:11px;text-align:center}
+        .scan-prompt.processing{background:rgba(255,193,7,0.12);border-color:rgba(255,193,7,0.5)}
+        .scan-prompt .sp-step{font-size:0.68rem;font-weight:700;color:#5E35B1;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px}
+        .scan-prompt .sp-line{font-size:0.98rem;font-weight:600;color:#3E2723;line-height:1.55}
+        .scan-prompt .sp-te,.scan-prompt .sp-hi{color:#5D4037}
         @media(min-width:768px){.stat-row{grid-template-columns:repeat(4,1fr)}}
         /* Phones: prevent iOS zoom-on-focus (needs >=16px inputs) and grow tap targets */
         @media(max-width:767px){
@@ -123,12 +128,20 @@
         <div class="glass" id="entryFormCard">
             <h6 class="mb-3"><i class="bi bi-camera-fill"></i> New Entry</h6>
             <div class="scan-card mb-0">
-                <div class="scan-title"><i class="bi bi-magic"></i> Snap &amp; auto-save</div>
-                <input type="file" accept="image/*" capture="environment" hidden id="shotDocInput" onchange="onEntryShot(this)">
-                <button type="button" class="btn btn-scan w-100 py-3" id="shotDoc" onclick="document.getElementById('shotDocInput').click()" style="font-size:1.05rem">
-                    <i class="bi bi-camera-fill"></i> <span id="shotDocText">Take Photo</span>
+                <div class="scan-prompt" id="scanPrompt">
+                    <div class="sp-step" id="spStep">Step 1 of 2</div>
+                    <div class="sp-line sp-en" id="spEn">📄 Take a photo of the receipt / challan</div>
+                    <div class="sp-line sp-te" id="spTe">📄 రసీదు / ఛలాన్ ఫోటో తీయండి</div>
+                    <div class="sp-line sp-hi" id="spHi">📄 रसीद / चालान की फोटो लें</div>
+                </div>
+                <input type="file" accept="image/*" capture="environment" hidden id="shotInput" onchange="onEntryShot(this)">
+                <button type="button" class="btn btn-scan w-100 py-3" id="shotBtn" onclick="document.getElementById('shotInput').click()" style="font-size:1.05rem">
+                    <i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>
                 </button>
-                <div class="scan-hint" id="scanHint">Photo the <b>challan</b> or the <b>fuel receipt</b>. Claude AI reads it, decides which it is, and saves automatically.</div>
+                <div class="scan-chips mt-2">
+                    <span class="scan-chip" id="chipDoc"><i class="bi bi-file-earmark-text"></i> Receipt / Challan <i class="bi bi-check-circle-fill scan-ok"></i></span>
+                    <span class="scan-chip" id="chipOdo"><i class="bi bi-speedometer2"></i> Vehicle reading <i class="bi bi-check-circle-fill scan-ok"></i></span>
+                </div>
             </div>
         </div>
         <div class="stat-row">
@@ -258,36 +271,77 @@
         document.getElementById('tab-'+name).classList.add('active');
     }
 
-    // ---- One photo: AI decides whether it's a challan or a fuel receipt, then saves ----
+    // ---- Guided 2-photo flow (receipt/challan, then vehicle reading), prompts in 3 languages ----
+    var entryFiles = { document: null, odometer: null };
+    var entryStep = 'document';
     var entryBusy = false;
+    var PROMPTS = {
+        document: {
+            step: 'Step 1 of 2',
+            en: '📄 Take a photo of the receipt / challan',
+            te: '📄 రసీదు / ఛలాన్ ఫోటో తీయండి',
+            hi: '📄 रसीद / चालान की फोटो लें',
+            btn: 'Take Receipt Photo',
+        },
+        odometer: {
+            step: 'Step 2 of 2',
+            en: '🚚 Now take a photo of the vehicle meter reading',
+            te: '🚚 ఇప్పుడు బండి (గాడి) రీడింగ్ ఫోటో తీయండి',
+            hi: '🚚 अब गाड़ी की रीडिंग (मीटर) की फोटो लें',
+            btn: 'Take Vehicle Reading Photo',
+        },
+    };
+    function renderPrompt(step) {
+        var p = PROMPTS[step];
+        document.getElementById('scanPrompt').classList.remove('processing');
+        document.getElementById('spStep').textContent = p.step;
+        document.getElementById('spEn').textContent = p.en;
+        document.getElementById('spTe').textContent = p.te;
+        document.getElementById('spHi').textContent = p.hi;
+        var bt = document.getElementById('shotBtnText'); if (bt) bt.textContent = p.btn;
+    }
+    function entryReset() {
+        entryFiles = { document: null, odometer: null };
+        entryStep = 'document';
+        ['chipDoc','chipOdo'].forEach(function(id){ var c = document.getElementById(id); if (c) c.classList.remove('done'); });
+        var b = document.getElementById('shotBtn');
+        if (b) { b.disabled = false; b.innerHTML = '<i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>'; }
+        renderPrompt('document');
+    }
     function onEntryShot(input) {
         var f = (input.files && input.files[0]) || null;
         input.value = '';
         if (!f) return;
-        entryScanSave(f);
+        entryFiles[entryStep] = f;
+        document.getElementById(entryStep === 'document' ? 'chipDoc' : 'chipOdo').classList.add('done');
+        if (entryStep === 'document') {
+            entryStep = 'odometer';
+            renderPrompt('odometer');   // ask for the vehicle reading next
+        } else {
+            entryScanSave();            // both photos in hand -> process
+        }
     }
-    function entryResetBtn() {
-        var b = document.getElementById('shotDoc');
-        if (b) { b.disabled = false; b.innerHTML = '<i class="bi bi-camera-fill"></i> <span id="shotDocText">Take Photo</span>'; }
-        var h = document.getElementById('scanHint');
-        if (h) h.innerHTML = 'Photo the <b>challan</b> or the <b>fuel receipt</b>. Claude AI reads it, decides which it is, and saves automatically.';
-    }
-    // One scan classifies the single photo, then we save to the right place.
-    async function entryScanSave(file) {
+    // Both photos taken: one scan classifies the document, then saves to the right place.
+    async function entryScanSave() {
         if (entryBusy) return;
         entryBusy = true;
-        var btn = document.getElementById('shotDoc');
-        var h = document.getElementById('scanHint');
+        var btn = document.getElementById('shotBtn');
+        var pr = document.getElementById('scanPrompt');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading photo…';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Processing…';
+        pr.classList.add('processing');
+        document.getElementById('spStep').textContent = 'Processing';
+        document.getElementById('spEn').textContent = '⏳ Reading & saving…';
+        document.getElementById('spTe').textContent = '⏳ చదువుతోంది & సేవ్ అవుతోంది…';
+        document.getElementById('spHi').textContent = '⏳ पढ़ रहे हैं और सेव हो रहा है…';
         try {
             var fd = new FormData();
-            fd.append('document', file);
+            fd.append('document', entryFiles.document);
+            if (entryFiles.odometer) fd.append('odometer', entryFiles.odometer);
             var res = await fetch('/driver-portal/api/entry/scan', { method: 'POST', body: fd });
             var data = await res.json();
             if (!data.success) { showToast(data.error || 'Could not read the photo — try again', 'danger'); return; }
             var t = data.doc_type, d = data.data;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Saving ' + (t === 'challan' ? 'trip' : 'diesel') + '…';
             if (t === 'challan') {
                 if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); return; }
                 var cpayload = {
@@ -325,7 +379,7 @@
                 } else { showToast(fsdata.error || 'Save failed', 'danger'); }
             }
         } catch (err) { showToast('Scan / save failed', 'danger'); }
-        finally { entryBusy = false; entryResetBtn(); }
+        finally { entryBusy = false; entryReset(); }
     }
     function renderChallans(containerId, entries) {
         var el = document.getElementById(containerId);
