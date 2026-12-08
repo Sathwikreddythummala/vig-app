@@ -308,11 +308,26 @@
         if (b) { b.disabled = false; b.innerHTML = '<i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>'; }
         renderPrompt('document');
     }
-    function onEntryShot(input) {
+    // Shrink + straighten a phone photo before upload: faster, and far more readable for the AI.
+    async function prepPhoto(file) {
+        try {
+            var bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            var maxEdge = 1600;
+            var w = bmp.width, h = bmp.height;
+            var scale = Math.min(1, maxEdge / Math.max(w, h));
+            w = Math.round(w * scale); h = Math.round(h * scale);
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+            if (bmp.close) bmp.close();
+            var blob = await new Promise(function(r){ c.toBlob(r, 'image/jpeg', 0.82); });
+            return blob || file;
+        } catch (e) { return file; }   // fall back to the original if anything fails
+    }
+    async function onEntryShot(input) {
         var f = (input.files && input.files[0]) || null;
         input.value = '';
         if (!f) return;
-        entryFiles[entryStep] = f;
+        entryFiles[entryStep] = await prepPhoto(f);
         document.getElementById(entryStep === 'document' ? 'chipDoc' : 'chipOdo').classList.add('done');
         if (entryStep === 'document') {
             entryStep = 'odometer';

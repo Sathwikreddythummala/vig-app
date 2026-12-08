@@ -334,48 +334,67 @@ async def _collect_images(*files_labels):
 
 async def _vision_json(parts):
     """Call Claude vision with the given content parts and parse the JSON reply.
+    Tolerant of markdown fences, trailing commas and stray prose; retries once
+    if the model doesn't return clean JSON.
     Returns (data_dict, None) on success or (None, JSONResponse) on failure."""
     from config import settings
     import json as _json, httpx, re
-    body = {
-        "model": settings.OCR_MODEL,
-        "max_tokens": 600,
-        "output_config": {"effort": "low"},
-        "messages": [{"role": "user", "content": parts}],
-    }
-    try:
-        async with httpx.AsyncClient(timeout=60) as hc:
-            resp = await hc.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": settings.ANTHROPIC_API_KEY,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json=body,
-            )
-    except Exception as e:
-        return None, JSONResponse({"error": f"Could not reach the scanning service: {e}"}, 502)
-    if resp.status_code != 200:
-        detail = ""
+
+    def _parse(text):
+        text = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.MULTILINE).strip()
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if not m:
+            return None
+        raw = m.group(0)
+        candidates = [raw, re.sub(r",(\s*[}\]])", r"\1", raw)]  # tolerate trailing commas
+        for cand in candidates:
+            try:
+                return _json.loads(cand)
+            except Exception:
+                continue
+        return None
+
+    content = list(parts)
+    for attempt in range(2):  # one retry if the first reply isn't valid JSON
+        body = {
+            "model": settings.OCR_MODEL,
+            "max_tokens": 700,
+            "output_config": {"effort": "low"},
+            "messages": [{"role": "user", "content": content}],
+        }
         try:
-            detail = resp.json().get("error", {}).get("message", "")
+            async with httpx.AsyncClient(timeout=90) as hc:
+                resp = await hc.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": settings.ANTHROPIC_API_KEY,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json=body,
+                )
+        except Exception as e:
+            return None, JSONResponse({"error": f"Could not reach the scanning service: {e}"}, 502)
+        if resp.status_code != 200:
+            detail = ""
+            try:
+                detail = resp.json().get("error", {}).get("message", "")
+            except Exception:
+                detail = resp.text[:200]
+            return None, JSONResponse({"error": f"Scan failed ({resp.status_code}): {detail}"}, 502)
+        try:
+            blocks = resp.json().get("content", [])
+            text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
         except Exception:
-            detail = resp.text[:200]
-        return None, JSONResponse({"error": f"Scan failed ({resp.status_code}): {detail}"}, 502)
-    try:
-        blocks = resp.json().get("content", [])
-        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
-    except Exception:
-        return None, JSONResponse({"error": "Unexpected scan response"}, 502)
-    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
-    m = re.search(r"\{.*\}", text, re.DOTALL)
-    if not m:
-        return None, JSONResponse({"error": "Couldn't read the photo — please try again."}, 422)
-    try:
-        return _json.loads(m.group(0)), None
-    except Exception:
-        return None, JSONResponse({"error": "Couldn't read the photo — please try again."}, 422)
+            return None, JSONResponse({"error": "Unexpected scan response"}, 502)
+        parsed = _parse(text)
+        if parsed is not None:
+            return parsed, None
+        # Nudge the model to emit ONLY JSON, then try one more time.
+        content = list(parts) + [{"type": "text", "text":
+            "Your previous reply was not valid JSON. Reply with ONLY the JSON object described above — no words, no apology, no code fences. Use null for anything you cannot read."}]
+
+    return None, JSONResponse({"error": "Couldn't read the photo clearly — please retake it in good light, holding the phone steady and filling the frame."}, 422)
 
 
 def _scan_num(x):
@@ -437,7 +456,9 @@ async def scan_entry(
         "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
         "If doc_type is 'challan', fill site_name, area, qty (concrete m3), dc_no, out_time; leave the diesel fields null.\n"
         "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
-        "Use null for anything not clearly readable. Numbers must be plain (no commas, currency symbols or units)."
+        "Numbers must be plain (no commas, currency symbols or units). Use null for anything you cannot read.\n"
+        "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
+        "Never reply with an explanation, apology or any text other than the JSON."
     )})
 
     d, err = await _vision_json(parts)
