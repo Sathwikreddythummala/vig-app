@@ -95,6 +95,19 @@
         .shot-thumb .thumb-cap .bi-check-circle-fill{display:none}
         .shot-thumb.filled .thumb-cap .bi-check-circle-fill{display:inline}
         .thumb-retake{position:absolute;top:5px;right:5px;font-size:.62rem;font-weight:600;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:8px;padding:3px 8px}
+        .cam-overlay{position:fixed;inset:0;z-index:3000;background:#000;overflow:hidden}
+        .cam-overlay video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+        .cam-top{position:absolute;top:0;left:0;right:0;padding:16px 14px 22px;background:linear-gradient(rgba(0,0,0,.65),transparent);color:#fff;text-align:center}
+        .cam-step{font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.9;margin-bottom:5px}
+        .cam-prompt div{font-size:1rem;font-weight:600;line-height:1.55;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+        .cam-thumbs{position:absolute;left:14px;bottom:126px;display:flex;gap:8px}
+        .cam-thumbs .ct{width:54px;height:54px;border-radius:10px;border:2px solid #fff;background-size:cover;background-position:center;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+        .cam-controls{position:absolute;left:0;right:0;bottom:0;height:118px;display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:linear-gradient(transparent,rgba(0,0,0,.65))}
+        .cam-shutter{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.55);box-shadow:0 0 0 2px #fff inset}
+        .cam-shutter:active{transform:scale(.93)}
+        .cam-shutter:disabled{opacity:.5}
+        .cam-close,.cam-retake{width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.4);font-size:1.15rem;display:flex;align-items:center;justify-content:center}
+        .cam-busy{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.72);color:#fff;font-weight:600}
         @media(min-width:768px){.stat-row{grid-template-columns:repeat(4,1fr)}}
         /* Phones: prevent iOS zoom-on-focus (needs >=16px inputs) and grow tap targets */
         @media(max-width:767px){
@@ -138,27 +151,36 @@
             <h6 class="mb-3"><i class="bi bi-camera-fill"></i> New Entry</h6>
             <div class="scan-card mb-0">
                 <div class="scan-prompt" id="scanPrompt">
-                    <div class="sp-step" id="spStep">Step 1 of 2</div>
-                    <div class="sp-line sp-en" id="spEn">📄 Take a photo of the receipt / challan</div>
-                    <div class="sp-line sp-te" id="spTe">📄 రసీదు / ఛలాన్ ఫోటో తీయండి</div>
-                    <div class="sp-line sp-hi" id="spHi">📄 रसीद / चालान की फोटो लें</div>
+                    <div class="sp-step">Scan</div>
+                    <div class="sp-line sp-en">📷 Open the camera and take 2 photos: 1) receipt / challan, 2) vehicle reading</div>
+                    <div class="sp-line sp-te">📷 కెమెరా తెరిచి 2 ఫోటోలు తీయండి: 1) రసీదు / ఛలాన్, 2) బండి రీడింగ్</div>
+                    <div class="sp-line sp-hi">📷 कैमरा खोलें और 2 फोटो लें: 1) रसीद / चालान, 2) गाड़ी रीडिंग</div>
                 </div>
-                <div class="shots-preview">
-                    <div class="shot-thumb" id="thumbDoc">
-                        <div class="thumb-img" id="thumbDocImg"><i class="bi bi-camera"></i></div>
-                        <div class="thumb-cap"><i class="bi bi-check-circle-fill"></i> Receipt / Challan</div>
-                        <button type="button" class="thumb-retake" id="retakeDoc" onclick="retake('document')" hidden><i class="bi bi-arrow-repeat"></i> Retake</button>
-                    </div>
-                    <div class="shot-thumb" id="thumbOdo">
-                        <div class="thumb-img" id="thumbOdoImg"><i class="bi bi-camera"></i></div>
-                        <div class="thumb-cap"><i class="bi bi-check-circle-fill"></i> Vehicle reading</div>
-                        <button type="button" class="thumb-retake" id="retakeOdo" onclick="retake('odometer')" hidden><i class="bi bi-arrow-repeat"></i> Retake</button>
-                    </div>
-                </div>
-                <input type="file" accept="image/*" capture="environment" hidden id="shotInput" onchange="onEntryShot(this)">
-                <button type="button" class="btn btn-scan w-100 py-3" id="shotBtn" onclick="mainAction()" style="font-size:1.05rem">
-                    <i class="bi bi-camera-fill"></i> <span id="shotBtnText">Take Receipt Photo</span>
+                <button type="button" class="btn btn-scan w-100 py-3" id="openCamBtn" onclick="openCamera()" style="font-size:1.05rem">
+                    <i class="bi bi-camera-fill"></i> <span id="openCamText">Open Camera</span>
                 </button>
+            </div>
+        </div>
+        <!-- Live camera: opens once, captures 2 photos in a row, then processes -->
+        <div class="cam-overlay" id="camOverlay" hidden>
+            <video id="camVideo" autoplay playsinline muted></video>
+            <div class="cam-top">
+                <div class="cam-step" id="camStep">Photo 1 of 2</div>
+                <div class="cam-prompt">
+                    <div id="camEn">📄 Photo of the receipt / challan</div>
+                    <div id="camTe">📄 రసీదు / ఛలాన్ ఫోటో</div>
+                    <div id="camHi">📄 रसीद / चालान की फोटो</div>
+                </div>
+            </div>
+            <div class="cam-thumbs" id="camThumbs"></div>
+            <div class="cam-busy" id="camBusy" hidden>
+                <div class="spinner-border text-light"></div>
+                <div class="mt-2" id="camBusyText">Reading &amp; saving…</div>
+            </div>
+            <div class="cam-controls">
+                <button type="button" class="cam-close" id="camClose" onclick="closeCamera()"><i class="bi bi-x-lg"></i></button>
+                <button type="button" class="cam-shutter" id="camShutter" onclick="captureShot()" aria-label="Capture"></button>
+                <button type="button" class="cam-retake" id="camRetake" onclick="retakeLast()" hidden><i class="bi bi-arrow-counterclockwise"></i></button>
             </div>
         </div>
         <div class="stat-row">
@@ -288,182 +310,137 @@
         document.getElementById('tab-'+name).classList.add('active');
     }
 
-    // ---- Scanner-style 2-photo flow: snap page 1, keep it aside, snap page 2, then process ----
-    var entryFiles = { document: null, odometer: null };
-    var entryStep = 'document';
-    var entryBusy = false;
-    var pendingRetake = false;
-    var PROMPTS = {
-        document: {
-            step: 'Step 1 of 2', icon: 'bi-camera-fill',
-            en: '📄 Take a photo of the receipt / challan',
-            te: '📄 రసీదు / ఛలాన్ ఫోటో తీయండి',
-            hi: '📄 रसीद / चालान की फोटो लें',
-            btn: 'Take Receipt Photo',
-        },
-        odometer: {
-            step: 'Step 2 of 2', icon: 'bi-camera-fill',
-            en: '🚚 Now take a photo of the vehicle meter reading',
-            te: '🚚 ఇప్పుడు బండి (గాడి) రీడింగ్ ఫోటో తీయండి',
-            hi: '🚚 अब गाड़ी की रीडिंग (मीटर) की फोटो लें',
-            btn: 'Take Vehicle Reading Photo',
-        },
-        ready: {
-            step: 'Both photos ready', icon: 'bi-magic',
-            en: '✅ Both photos taken — tap to process',
-            te: '✅ రెండు ఫోటోలు తీశారు — ప్రాసెస్ చేయండి',
-            hi: '✅ दोनों फोटो हो गए — प्रोसेस करें',
-            btn: 'Process & Save',
-        },
-    };
-    function renderPrompt(state) {
-        var p = PROMPTS[state];
-        document.getElementById('scanPrompt').classList.remove('processing');
-        document.getElementById('spStep').textContent = p.step;
-        document.getElementById('spEn').textContent = p.en;
-        document.getElementById('spTe').textContent = p.te;
-        document.getElementById('spHi').textContent = p.hi;
-        document.getElementById('shotBtn').innerHTML = '<i class="bi ' + p.icon + '"></i> <span id="shotBtnText">' + p.btn + '</span>';
+    // ---- Live camera: open once, capture 2 photos (receipt/challan, then vehicle reading), then process ----
+    var camStream = null;
+    var camShots = [];        // captured blobs in order: [0]=document, [1]=odometer
+    var camThumbUrls = [];
+    var camBusy = false;
+    var CAM_PROMPTS = [
+        { step: 'Photo 1 of 2', en: '📄 Photo of the receipt / challan', te: '📄 రసీదు / ఛలాన్ ఫోటో', hi: '📄 रसीद / चालान की फोटो' },
+        { step: 'Photo 2 of 2', en: '🚚 Photo of the vehicle meter reading', te: '🚚 బండి (గాడి) రీడింగ్ ఫోటో', hi: '🚚 गाड़ी की रीडिंग की फोटो' },
+    ];
+    function camRenderPrompt() {
+        var p = CAM_PROMPTS[Math.min(camShots.length, 1)];
+        document.getElementById('camStep').textContent = p.step;
+        document.getElementById('camEn').textContent = p.en;
+        document.getElementById('camTe').textContent = p.te;
+        document.getElementById('camHi').textContent = p.hi;
+        document.getElementById('camRetake').hidden = (camShots.length === 0);
+        camThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
+        camThumbUrls = [];
+        var tc = document.getElementById('camThumbs'); tc.innerHTML = '';
+        camShots.forEach(function(b){
+            var u = URL.createObjectURL(b); camThumbUrls.push(u);
+            var el = document.createElement('div'); el.className = 'ct';
+            el.style.backgroundImage = 'url(' + u + ')';
+            tc.appendChild(el);
+        });
     }
-    function refreshUI() {
-        if (entryFiles.document && entryFiles.odometer) renderPrompt('ready');
-        else if (entryFiles.document) renderPrompt('odometer');
-        else renderPrompt('document');
-    }
-    // Show (or clear) a captured photo as a thumbnail "kept aside".
-    function setThumb(slot, blob) {
-        var id = slot === 'document' ? 'thumbDoc' : 'thumbOdo';
-        var box = document.getElementById(id);
-        var img = document.getElementById(id + 'Img');
-        var retake = document.getElementById(slot === 'document' ? 'retakeDoc' : 'retakeOdo');
-        if (box._url) { URL.revokeObjectURL(box._url); box._url = null; }
-        if (blob) {
-            var url = URL.createObjectURL(blob);
-            box._url = url;
-            img.style.backgroundImage = 'url(' + url + ')';
-            img.innerHTML = '';
-            box.classList.add('filled');
-            retake.hidden = false;
-        } else {
-            img.style.backgroundImage = '';
-            img.innerHTML = '<i class="bi bi-camera"></i>';
-            box.classList.remove('filled');
-            retake.hidden = true;
+    async function openCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            showToast('This phone/browser can’t open the camera here', 'danger'); return;
         }
-    }
-    function entryReset() {
-        entryFiles = { document: null, odometer: null };
-        entryStep = 'document';
-        pendingRetake = false;
-        setThumb('document', null);
-        setThumb('odometer', null);
-        var b = document.getElementById('shotBtn'); if (b) b.disabled = false;
-        renderPrompt('document');
-    }
-    // Main button: take the next missing photo, or process once both are in hand.
-    function mainAction() {
-        if (entryBusy) return;
-        if (entryFiles.document && entryFiles.odometer) { entryScanSave(); return; }
-        entryStep = (!entryFiles.document) ? 'document' : 'odometer';
-        pendingRetake = false;
-        document.getElementById('shotInput').click();
-    }
-    function retake(slot) {
-        if (entryBusy) return;
-        entryStep = slot; pendingRetake = true;
-        document.getElementById('shotInput').click();
-    }
-    // Shrink + straighten a phone photo before upload: faster, and far more readable for the AI.
-    async function prepPhoto(file) {
+        camShots = [];
+        var video = document.getElementById('camVideo');
         try {
-            var bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-            var maxEdge = 1600;
-            var w = bmp.width, h = bmp.height;
-            var scale = Math.min(1, maxEdge / Math.max(w, h));
-            w = Math.round(w * scale); h = Math.round(h * scale);
-            var c = document.createElement('canvas'); c.width = w; c.height = h;
-            c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-            if (bmp.close) bmp.close();
-            var blob = await new Promise(function(r){ c.toBlob(r, 'image/jpeg', 0.82); });
-            return blob || file;
-        } catch (e) { return file; }   // fall back to the original if anything fails
-    }
-    async function onEntryShot(input) {
-        var f = (input.files && input.files[0]) || null;
-        input.value = '';
-        if (!f) return;
-        var blob = await prepPhoto(f);
-        entryFiles[entryStep] = blob;
-        setThumb(entryStep, blob);          // keep it aside as a thumbnail
-        if (pendingRetake) { pendingRetake = false; refreshUI(); return; }
-        if (entryStep === 'document' && !entryFiles.odometer) {
-            entryStep = 'odometer';
-            refreshUI();                    // now ask for the vehicle reading
-        } else {
-            refreshUI();
-            entryScanSave();                // both photos in hand -> process
+            camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        } catch (e) {
+            showToast('Camera blocked — please allow camera access', 'danger'); return;
         }
+        video.srcObject = camStream;
+        try { await video.play(); } catch (e) {}
+        document.getElementById('camBusy').hidden = true;
+        document.getElementById('camShutter').disabled = false;
+        document.getElementById('camOverlay').hidden = false;
+        camRenderPrompt();
     }
-    // Both photos taken: one scan classifies the document, then saves to the right place.
-    async function entryScanSave() {
-        if (entryBusy) return;
-        if (!entryFiles.document || !entryFiles.odometer) { showToast('Take both photos first', 'danger'); return; }
-        entryBusy = true;
-        var btn = document.getElementById('shotBtn');
-        var pr = document.getElementById('scanPrompt');
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Processing…';
-        pr.classList.add('processing');
-        document.getElementById('spStep').textContent = 'Processing';
-        document.getElementById('spEn').textContent = '⏳ Reading & saving…';
-        document.getElementById('spTe').textContent = '⏳ చదువుతోంది & సేవ్ అవుతోంది…';
-        document.getElementById('spHi').textContent = '⏳ पढ़ रहे हैं और सेव हो रहा है…';
+    function stopCamStream() {
+        if (camStream) { camStream.getTracks().forEach(function(t){ t.stop(); }); camStream = null; }
+        var v = document.getElementById('camVideo'); if (v) v.srcObject = null;
+    }
+    function closeCamera() {
+        stopCamStream();
+        document.getElementById('camOverlay').hidden = true;
+        camThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
+        camThumbUrls = []; camShots = [];
+    }
+    function retakeLast() {
+        if (camBusy) return;
+        if (camShots.length) camShots.pop();
+        camRenderPrompt();
+    }
+    function captureShot() {
+        if (camBusy) return;
+        var v = document.getElementById('camVideo');
+        if (!v.videoWidth) { showToast('Camera still starting — try again', 'danger'); return; }
+        var maxEdge = 1600;
+        var scale = Math.min(1, maxEdge / Math.max(v.videoWidth, v.videoHeight));
+        var c = document.createElement('canvas');
+        c.width = Math.round(v.videoWidth * scale);
+        c.height = Math.round(v.videoHeight * scale);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        c.toBlob(function(blob){
+            if (blob) camShots.push(blob);
+            if (camShots.length >= 2) processShots();
+            else camRenderPrompt();   // advance to Photo 2 of 2
+        }, 'image/jpeg', 0.82);
+    }
+    // Both photos captured: scan (classify challan vs diesel) and save to the right place.
+    async function processShots() {
+        if (camBusy) return;
+        camBusy = true;
+        document.getElementById('camShutter').disabled = true;
+        document.getElementById('camBusyText').textContent = 'Reading & saving…';
+        document.getElementById('camBusy').hidden = false;
         try {
             var fd = new FormData();
-            fd.append('document', entryFiles.document);
-            if (entryFiles.odometer) fd.append('odometer', entryFiles.odometer);
+            fd.append('document', camShots[0], 'document.jpg');
+            if (camShots[1]) fd.append('odometer', camShots[1], 'odometer.jpg');
             var res = await fetch('/driver-portal/api/entry/scan', { method: 'POST', body: fd });
             var data = await res.json();
-            if (!data.success) { showToast(data.error || 'Could not read the photo — try again', 'danger'); return; }
+            if (!data.success) { showToast(data.error || 'Could not read the photo — try again', 'danger'); camRetryAll(); return; }
             var t = data.doc_type, d = data.data;
             if (t === 'challan') {
-                if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); return; }
+                if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); camRetryAll(); return; }
                 var cpayload = {
-                    Date: d.date || todayLocal(),
-                    DcNo: d.dc_no || '',
-                    SiteName: d.site_name || '',
-                    Area: d.area || '',
-                    Qty: d.qty || '',
-                    OutKM: d.out_km || '',
-                    OutTime: d.out_time || nowTimeLocal(),
+                    Date: d.date || todayLocal(), DcNo: d.dc_no || '', SiteName: d.site_name || '',
+                    Area: d.area || '', Qty: d.qty || '', OutKM: d.out_km || '', OutTime: d.out_time || nowTimeLocal(),
                 };
                 var csres = await fetch('/driver-portal/api/challan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cpayload) });
                 var csdata = await csres.json();
                 if (csdata.success) {
                     showToast('🚚 Trip saved' + (d.site_name ? ': ' + d.site_name : '') + (d.out_km ? ' · Out KM ' + d.out_km : '') + (csdata.closed_prev ? " · prev In KM filled" : ''), 'success');
-                    loadMyData();
-                } else { showToast(csdata.error || 'Save failed', 'danger'); }
+                    finishCamera();
+                } else { showToast(csdata.error || 'Save failed', 'danger'); camRetryAll(); }
             } else {
-                if (!d.amount || parseFloat(d.amount) <= 0) { showToast("Couldn't read the amount — try again", 'danger'); return; }
+                if (!d.amount || parseFloat(d.amount) <= 0) { showToast("Couldn't read the amount — try again", 'danger'); camRetryAll(); return; }
                 var fpayload = {
-                    Date: d.date || todayLocal(),
-                    Amount: parseFloat(d.amount),
-                    Litres: d.litres || '',
-                    Kilometre: d.kilometre || '',
-                    FuelType: d.fuel_type || 'Diesel',
-                    PaymentMode: 'Cash',
-                    FuelStation: d.fuel_station || '',
-                    PaymentStatus: 'Paid',
+                    Date: d.date || todayLocal(), Amount: parseFloat(d.amount), Litres: d.litres || '',
+                    Kilometre: d.kilometre || '', FuelType: d.fuel_type || 'Diesel', PaymentMode: 'Cash',
+                    FuelStation: d.fuel_station || '', PaymentStatus: 'Paid',
                 };
                 var fsres = await fetch('/driver-portal/api/diesel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fpayload) });
                 var fsdata = await fsres.json();
                 if (fsdata.success) {
                     showToast('⛽ Diesel saved: ₹' + d.amount + (d.litres ? ' · ' + d.litres + 'L' : '') + (d.kilometre ? ' · ' + d.kilometre + ' km' : ''), 'success');
-                    loadMyData();
-                } else { showToast(fsdata.error || 'Save failed', 'danger'); }
+                    finishCamera();
+                } else { showToast(fsdata.error || 'Save failed', 'danger'); camRetryAll(); }
             }
-        } catch (err) { showToast('Scan / save failed', 'danger'); }
-        finally { entryBusy = false; entryReset(); }
+        } catch (err) { showToast('Scan / save failed', 'danger'); camRetryAll(); }
+        finally { camBusy = false; }
+    }
+    function finishCamera() {
+        document.getElementById('camBusy').hidden = true;
+        closeCamera();
+        loadMyData();
+    }
+    // On failure: drop the shots and let the driver retake, keeping the camera open.
+    function camRetryAll() {
+        camShots = [];
+        document.getElementById('camBusy').hidden = true;
+        document.getElementById('camShutter').disabled = false;
+        if (!camStream) { closeCamera(); return; }
+        camRenderPrompt();
     }
     function renderChallans(containerId, entries) {
         var el = document.getElementById(containerId);
