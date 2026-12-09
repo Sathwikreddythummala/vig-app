@@ -456,8 +456,8 @@ async def scan_entry(
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
         "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
         "dc_no: the delivery challan / DC / delivery note number. invoice_no: the tax invoice or bill number if one is printed. Read both separately when both are present.\n"
-        "plant_name: the SUPPLIER / manufacturer company and plant/unit that ISSUED the challan (the seller name "
-        "and plant address at the TOP, the one whose GSTIN/logo heads the document), NOT the customer. "
+        "plant_name: the AREA / LOCATION of the supplier plant that issued the challan — the locality/town/area from "
+        "the plant's address at the TOP (e.g. 'Nachnar', 'IDA Kukatpally'), NOT the company name and NOT the delivery site. "
         "site_name: the BUYER / customer the material is delivered TO (Buyer / Bill to / Ship to / Delivery address).\n"
         "If doc_type is 'challan', fill plant_name, site_name, area, qty (concrete m3), dc_no, invoice_no, out_time; leave the diesel fields null.\n"
         "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
@@ -718,8 +718,8 @@ async def scan_challan(
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"out_km": integer or null}\n'
         "From the DELIVERY CHALLAN: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
-        "plant_name is the SUPPLIER/manufacturer company and plant/unit that ISSUED the challan (seller name/address "
-        "at the top, the one whose GSTIN/logo heads it), NOT the customer, "
+        "plant_name is the AREA/LOCATION of the supplier plant that issued the challan (the locality/town/area from the "
+        "plant's address at the top, e.g. 'Nachnar', 'IDA Kukatpally'), NOT the company name and NOT the delivery site, "
         "site_name is the BUYER/customer the concrete is delivered TO (Buyer/Bill to/Ship to/Delivery address), area is the place/locality, "
         "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, "
         "invoice_no is the tax invoice/bill number if one is printed (read both separately when present), "

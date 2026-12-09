@@ -153,7 +153,7 @@ async def challans_export(request: Request, month: str = "", vehicle: str = "", 
     rows = _filtered(month, vehicle, driver)
     cols = ["EntryDate", "VehicleNumber", "DriverName", "PlantName", "SiteName", "Area",
             "Qty", "DcNo", "OutKM", "InKM", "TotalKM", "OutTime", "InTime"]
-    headers = ["Date", "Vehicle", "Driver", "Plant/Unit", "Site", "Area",
+    headers = ["Date", "Vehicle", "Driver", "Plant Area", "Site", "Area",
                "Qty (m³)", "DC No", "Out KM", "In KM", "Total KM", "Out Time", "In Time"]
     data = [{h: r.get(c, "") for c, h in zip(cols, headers)} for r in rows]
     df = pd.DataFrame(data, columns=headers)
@@ -210,9 +210,9 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", '
         '"vehicle_no": "string or null", "out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
-        "plant_name is the SUPPLIER / manufacturer company and its plant/unit that ISSUED the challan "
-        "(the seller's name and plant address printed at the TOP, e.g. 'Prism Johnson Limited', 'UltraTech', "
-        "the company whose GSTIN and logo head the document), NOT the customer.\n"
+        "plant_name is the AREA / LOCATION of the SUPPLIER plant that ISSUED the challan — the locality, town "
+        "or area taken from the plant's address printed at the TOP (e.g. 'Nachnar', 'IDA Kukatpally', "
+        "'Patancheru'), NOT the company name and NOT the delivery site.\n"
         "site_name is the BUYER / customer the material is delivered TO (the 'Buyer', 'Bill to', 'Ship to' or "
         "'Delivery address' name). area is the delivery place/locality.\n"
         "qty is the quantity of concrete in cubic metres (m3).\n"
