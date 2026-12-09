@@ -191,6 +191,7 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         return JSONResponse({"error": "Photo scanning isn't set up yet. Ask the office."}, 400)
     # reuse the driver portal's robust vision helpers
     from routes.driver_portal import _collect_images, _vision_json, _scan_num, _scan_int
+    from routes.fuel import _match_vehicle_number
 
     images = await _collect_images((receipt, "delivery challan"), (odometer, "odometer"))
     if not images:
@@ -207,10 +208,12 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         "Return ONLY a JSON object, no prose, no code fences:\n"
         '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", '
-        '"out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
+        '"vehicle_no": "string or null", "out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
         "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
         "qty is the quantity of concrete in cubic metres (m3).\n"
+        "vehicle_no is the truck/vehicle registration number printed on the challan (e.g. TG08U3393, "
+        "AP11AB1234); copy the digits and letters even if spacing differs, else null.\n"
         "dc_no is the delivery challan / DC number. invoice_no is the tax invoice/bill number if printed "
         "(read both separately when both are present).\n"
         "odometer_km: the dashboard odometer reading if a photo of it is included (digits only); otherwise null.\n"
@@ -229,6 +232,8 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         "qty": _scan_num(d.get("qty")),
         # Prefer the DC number; fall back to the invoice number when no DC number is printed.
         "dc_no": (d.get("dc_no") or d.get("invoice_no") or ""),
+        # Match the scanned reg number to a registered vehicle ("" if no confident match).
+        "vehicle": _match_vehicle_number(d.get("vehicle_no") or ""),
         "out_time": d.get("out_time") or "",
         "out_km": _scan_int(d.get("odometer_km")),
     }

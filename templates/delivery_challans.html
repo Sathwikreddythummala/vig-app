@@ -229,10 +229,12 @@ function openEdit(cid) {
 function openCreate(scan) {
     _mode = 'create';
     document.getElementById('eModalTitle').innerHTML = '<i class="bi bi-plus-circle"></i> Add Delivery Challan';
+    const veh = scan.vehicle || '';
     _fillModal({
         ChallanID: '',
         EntryDate: scan.date || '',
-        VehicleNumber: '', DriverName: '',
+        VehicleNumber: veh,
+        DriverName: (veh && _vehDefaultDriver[veh]) || '',
         SiteName: scan.site_name || '', Area: scan.area || '',
         Qty: (scan.qty === 0 ? '' : (scan.qty || '')),
         DcNo: scan.dc_no || '',
