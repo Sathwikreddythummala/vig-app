@@ -255,12 +255,21 @@ async def challans_create(request: Request):
     if not _can_edit(user):
         return JSONResponse({"error": "You don't have permission to add entries."}, 403)
 
-    data = await request.json()
-    vehicle = str(data.get("VehicleNumber", "")).strip()
+    # Accept multipart (fields + optional photo) or plain JSON.
+    photo = None
+    ctype = request.headers.get("content-type", "")
+    if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
+        form = await request.form()
+        data = {k: form.get(k) for k in form.keys()}
+        photo = form.get("photo")
+    else:
+        data = await request.json()
+
+    vehicle = str(data.get("VehicleNumber", "") or "").strip()
     if not vehicle:
         return JSONResponse({"error": "Please choose the vehicle."}, 400)
 
-    out_km, in_km = str(data.get("OutKM", "")).strip(), str(data.get("InKM", "")).strip()
+    out_km, in_km = str(data.get("OutKM", "") or "").strip(), str(data.get("InKM", "") or "").strip()
     total = ""
     if in_km:
         try:
@@ -270,21 +279,44 @@ async def challans_create(request: Request):
             total = ""
 
     cid = gen_id("DC")
+
+    # Store the uploaded DC photo in the DB (best-effort; entry still saves if this fails).
+    # ReceiptFileID doubles as a marker (= ChallanID) so the list knows a photo exists.
+    receipt_file_id = ""
+    if photo is not None and hasattr(photo, "read"):
+        try:
+            content = await photo.read()
+            if content:
+                import base64 as _b64
+                from services.db import execute
+                mime = (getattr(photo, "content_type", "") or "image/jpeg").lower()
+                if not mime.startswith("image/"):
+                    mime = "image/jpeg"
+                execute(
+                    'INSERT INTO "ChallanReceipts" ("ChallanID","Mime","Data","CreatedDate") '
+                    'VALUES (%s,%s,%s,%s)',
+                    (cid, mime, _b64.standard_b64encode(content).decode(), now_str()),
+                )
+                receipt_file_id = cid
+        except Exception:
+            receipt_file_id = ""
+
     vals = {
         "ChallanID": cid,
-        "EntryDate": str(data.get("EntryDate", "")).strip() or now_str()[:10],
+        "EntryDate": str(data.get("EntryDate", "") or "").strip() or now_str()[:10],
         "VehicleNumber": vehicle,
-        "DriverName": str(data.get("DriverName", "")).strip(),
-        "PlantName": str(data.get("PlantName", "")).strip(),
-        "SiteName": str(data.get("SiteName", "")).strip(),
-        "Area": str(data.get("Area", "")).strip(),
-        "Qty": str(data.get("Qty", "")).strip(),
-        "DcNo": str(data.get("DcNo", "")).strip(),
+        "DriverName": str(data.get("DriverName", "") or "").strip(),
+        "PlantName": str(data.get("PlantName", "") or "").strip(),
+        "SiteName": str(data.get("SiteName", "") or "").strip(),
+        "Area": str(data.get("Area", "") or "").strip(),
+        "Qty": str(data.get("Qty", "") or "").strip(),
+        "DcNo": str(data.get("DcNo", "") or "").strip(),
         "OutKM": out_km,
         "InKM": in_km,
         "TotalKM": total,
-        "OutTime": str(data.get("OutTime", "")).strip(),
-        "InTime": str(data.get("InTime", "")).strip(),
+        "OutTime": str(data.get("OutTime", "") or "").strip(),
+        "InTime": str(data.get("InTime", "") or "").strip(),
+        "ReceiptFileID": receipt_file_id,
         "CreatedDate": now_str(),
         "UpdatedDate": now_str(),
     }
@@ -294,3 +326,25 @@ async def challans_create(request: Request):
                   f"({vehicle}, {vals['DriverName'] or '-'})",
                   user.get("email", ""))
     return {"success": True, "challan_id": cid}
+
+
+@router.get("/api/receipt/{cid}")
+async def challans_receipt(request: Request, cid: str):
+    """Stream the stored DC photo for in-app preview (kept behind our auth)."""
+    from fastapi.responses import Response
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    try:
+        import base64 as _b64
+        from services.db import execute
+        rows = execute('SELECT "Mime","Data" FROM "ChallanReceipts" WHERE "ChallanID"=%s',
+                       (cid,), fetch=True)
+    except Exception as e:
+        return JSONResponse({"error": f"Couldn't load the photo: {e}"}, 502)
+    if not rows:
+        return JSONResponse({"error": "No photo stored for this entry."}, 404)
+    content = _b64.standard_b64decode(rows[0]["Data"])
+    mime = rows[0].get("Mime") or "image/jpeg"
+    return Response(content=content, media_type=mime,
+                    headers={"Content-Disposition": f'inline; filename="{cid}.jpg"'})

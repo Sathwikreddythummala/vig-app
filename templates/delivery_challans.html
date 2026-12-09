@@ -6,7 +6,19 @@
 .dc-open td { background:rgba(244,67,54,0.07); }
 .dc-badge-open { background:#f44336; color:#fff; font-size:.7rem; padding:2px 7px; border-radius:10px; }
 #dcTable td, #dcTable th { white-space:nowrap; vertical-align:middle; }
+#dcTable th { position:relative; }
 .dc-muted { color:#9a9a9a; }
+/* wide text columns: keep compact so KM columns stay in view (full text on hover) */
+.dc-ell { max-width:170px; overflow:hidden; text-overflow:ellipsis; }
+/* drag handle to resize a column */
+.dc-resizer { position:absolute; top:0; right:0; width:7px; height:100%; cursor:col-resize; user-select:none; }
+.dc-resizer:hover { background:rgba(184,134,11,.45); }
+.dc-photo-btn { border:none; background:transparent; cursor:pointer; color:#B8860B; font-size:1.05rem; padding:2px 6px; }
+/* in-page large preview */
+.dc-lightbox { position:fixed; inset:0; background:rgba(0,0,0,.85); z-index:3000; display:none; align-items:center; justify-content:center; }
+.dc-lightbox.show { display:flex; }
+.dc-lightbox img { max-width:94vw; max-height:90vh; border-radius:6px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+.dc-lb-close { position:absolute; top:14px; right:22px; color:#fff; font-size:2.2rem; line-height:1; cursor:pointer; }
 </style>
 {% endblock %}
 {% block content %}
@@ -44,11 +56,12 @@
                     <th class="text-end">Qty (m³)</th><th>DC No</th>
                     <th class="text-end">Out KM</th><th class="text-end">In KM</th><th class="text-end">Total KM</th>
                     <th>Out</th><th>In</th>
+                    <th class="text-center">Photo</th>
                     {% if can_edit %}<th class="text-center">Edit</th>{% endif %}
                 </tr>
             </thead>
             <tbody id="dcBody">
-                <tr><td colspan="13" class="text-center dc-muted py-4">Loading…</td></tr>
+                <tr><td colspan="15" class="text-center dc-muted py-4">Loading…</td></tr>
             </tbody>
         </table>
     </div>
@@ -89,12 +102,19 @@
   </div>
 </div>
 {% endif %}
+
+<div class="dc-lightbox" id="dcLightbox" onclick="closePreview(event)">
+  <span class="dc-lb-close" onclick="closePreview(event)">&times;</span>
+  <img id="dcLightboxImg" src="" alt="DC photo">
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
 const CAN_EDIT = {{ 'true' if can_edit else 'false' }};
-const COLSPAN = CAN_EDIT ? 14 : 13;
+const COLSPAN = CAN_EDIT ? 15 : 14;
 let _rowsById = {};
+let _pendingPhoto = null;          // the uploaded DC photo, saved with the new entry
+let _colWidths = {};               // user-resized column widths, persisted across reloads
 let _masterVehicles = [], _masterDrivers = [], _vehDefaultDriver = {};
 function thisMonth() {
     const d = new Date();
@@ -169,13 +189,16 @@ async function loadChallans() {
             const editCell = CAN_EDIT
                 ? `<td class="text-center"><button class="btn btn-sm btn-outline-primary py-0 px-2" title="Edit" onclick="openEdit('${esc(r.ChallanID)}')"><i class="bi bi-pencil"></i></button></td>`
                 : '';
+            const photoCell = r.ReceiptFileID
+                ? `<td class="text-center"><button class="dc-photo-btn" title="Preview DC photo" onclick="openPreview('${esc(r.ChallanID)}')"><i class="bi bi-image"></i></button></td>`
+                : '<td class="text-center dc-muted">—</td>';
             return `<tr class="${open ? 'dc-open' : ''}">
                 <td>${esc(fmtDate(r.EntryDate))}</td>
                 <td>${esc(r.VehicleNumber)}</td>
                 <td>${esc(r.DriverName)}</td>
-                <td>${esc(r.PlantName)}</td>
-                <td>${esc(r.SiteName)}</td>
-                <td>${esc(r.Area)}</td>
+                <td class="dc-ell" title="${esc(r.PlantName)}">${esc(r.PlantName)}</td>
+                <td class="dc-ell" title="${esc(r.SiteName)}">${esc(r.SiteName)}</td>
+                <td class="dc-ell" title="${esc(r.Area)}">${esc(r.Area)}</td>
                 <td class="text-end">${esc(r.Qty)}</td>
                 <td>${esc(r.DcNo)}</td>
                 <td class="text-end">${esc(r.OutKM)}</td>
@@ -183,9 +206,11 @@ async function loadChallans() {
                 <td class="text-end">${esc(r.TotalKM)}</td>
                 <td>${esc(r.OutTime)}</td>
                 <td>${esc(r.InTime)}</td>
+                ${photoCell}
                 ${editCell}
             </tr>`;
         }).join('');
+        applyColWidths();
     } catch (e) {
         body.innerHTML = '<tr><td colspan="' + COLSPAN + '" class="text-center text-danger py-4">' + esc(e.message) + '</td></tr>';
     }
@@ -230,6 +255,7 @@ function openEdit(cid) {
     const r = _rowsById[cid];
     if (!r) return;
     _mode = 'edit';
+    _pendingPhoto = null;
     document.getElementById('eModalTitle').innerHTML = '<i class="bi bi-pencil-square"></i> Edit Delivery Challan';
     _fillModal(r);
 }
@@ -264,6 +290,7 @@ async function onScanFile(input) {
     const file = input.files && input.files[0];
     input.value = '';
     if (!file) return;
+    _pendingPhoto = file;   // keep it so it's stored with the new entry
     const btn = document.getElementById('scanBtn');
     const orig = btn.innerHTML;
     btn.disabled = true;
@@ -284,6 +311,66 @@ async function onScanFile(input) {
         btn.innerHTML = orig;
     }
 }
+// shrink a phone photo before storing (EXIF-straighten + downscale), keeps the DB light
+async function downscaleImage(file, max = 1600, quality = 0.82) {
+    try {
+        const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        let w = bmp.width, h = bmp.height;
+        const scale = Math.min(1, max / Math.max(w, h));
+        w = Math.round(w * scale); h = Math.round(h * scale);
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+        const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', quality));
+        return blob || file;
+    } catch (e) { return file; }
+}
+
+// ---- in-page large photo preview ----
+function openPreview(cid) {
+    const img = document.getElementById('dcLightboxImg');
+    img.src = '/delivery-challans/api/receipt/' + encodeURIComponent(cid) + '?t=' + Date.now();
+    document.getElementById('dcLightbox').classList.add('show');
+}
+function closePreview(e) {
+    if (e && e.target && e.target.id === 'dcLightboxImg') return; // clicking the image shouldn't close it
+    document.getElementById('dcLightbox').classList.remove('show');
+    document.getElementById('dcLightboxImg').src = '';
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
+
+// ---- resizable (adjustable) columns ----
+function applyColWidths() {
+    const table = document.getElementById('dcTable');
+    if (!table) return;
+    const ths = table.querySelectorAll('thead th');
+    Object.keys(_colWidths).forEach(k => {
+        const idx = Number(k), w = _colWidths[k];
+        const th = ths[idx];
+        if (th) { th.style.width = w + 'px'; th.style.minWidth = w + 'px'; th.style.maxWidth = w + 'px'; }
+        table.querySelectorAll('tbody tr').forEach(tr => {
+            const c = tr.children[idx];
+            if (c) { c.style.maxWidth = w + 'px'; c.style.width = w + 'px'; }
+        });
+    });
+}
+function initResizable() {
+    const table = document.getElementById('dcTable');
+    table.querySelectorAll('thead th').forEach((th, idx) => {
+        if (th.querySelector('.dc-resizer')) return;
+        const r = document.createElement('div');
+        r.className = 'dc-resizer';
+        th.appendChild(r);
+        r.addEventListener('mousedown', e => {
+            e.preventDefault(); e.stopPropagation();
+            const startX = e.pageX, startW = th.offsetWidth;
+            function move(ev) { _colWidths[idx] = Math.max(50, startW + (ev.pageX - startX)); applyColWidths(); }
+            function up() { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); }
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', up);
+        });
+    });
+}
+
 function recalcTotal() {
     const out = parseFloat(document.getElementById('eOutKM').value);
     const inv = document.getElementById('eInKM').value;
@@ -318,17 +405,28 @@ async function saveEdit() {
         err.style.display = 'block';
         return;
     }
-    const url = _mode === 'create' ? '/delivery-challans/api/create' : '/delivery-challans/api/update';
     btn.disabled = true;
     try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
+        let res;
+        if (_mode === 'create') {
+            const fd = new FormData();
+            Object.keys(payload).forEach(k => fd.append(k, payload[k] == null ? '' : payload[k]));
+            if (_pendingPhoto) {
+                const blob = await downscaleImage(_pendingPhoto);
+                fd.append('photo', blob, 'dc.jpg');
+            }
+            res = await fetch('/delivery-challans/api/create', { method: 'POST', body: fd });
+        } else {
+            res = await fetch('/delivery-challans/api/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+        }
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || 'Save failed');
         if (_editModal) _editModal.hide();
+        _pendingPhoto = null;
         if (window.showToast) showToast(_mode === 'create' ? 'Entry added' : 'Entry updated', 'success');
         _loadedFilters = true; // keep current filter options
         loadChallans();
@@ -350,6 +448,7 @@ function exportExcel() {
 }
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('filterMonth').value = thisMonth();
+    initResizable();
     loadChallans();
 });
 </script>

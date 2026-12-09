@@ -123,7 +123,12 @@ SHEET_HEADERS = {
         "ChallanID", "EntryDate", "VehicleNumber", "DriverName",
         "PlantName", "SiteName", "Area", "Qty", "DcNo",
         "OutKM", "InKM", "TotalKM", "OutTime", "InTime",
+        "ReceiptFileID",
         "CreatedDate", "UpdatedDate",
+    ],
+    # DC photo blobs, kept in their own table so the main list query stays light.
+    "ChallanReceipts": [
+        "ChallanID", "Mime", "Data", "CreatedDate",
     ],
 }
 
