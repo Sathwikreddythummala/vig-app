@@ -110,6 +110,9 @@ app.include_router(documents.router)
 app.include_router(reports.router)
 app.include_router(payslip.router)
 
+from routes import delivery_challans
+app.include_router(delivery_challans.router)
+
 
 from utils.templates import templates as _templates
 from fastapi.responses import RedirectResponse as _RR

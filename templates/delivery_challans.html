@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Delivery Challans - Vigneshwara Enterprises{% endblock %}
+{% block page_title %}Delivery Challans{% endblock %}
+{% block head %}
+<style>
+.dc-open td { background:rgba(244,67,54,0.07); }
+.dc-badge-open { background:#f44336; color:#fff; font-size:.7rem; padding:2px 7px; border-radius:10px; }
+#dcTable td, #dcTable th { white-space:nowrap; vertical-align:middle; }
+.dc-muted { color:#9a9a9a; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-xl col-lg-3 col-md-6"><div class="glass-card stat-card animate-in"><div class="stat-icon bg-vehicle"><i class="bi bi-truck"></i></div><div class="stat-info"><small>Trips</small><h3 id="statTrips">0</h3></div></div></div>
+    <div class="col-xl col-lg-3 col-md-6"><div class="glass-card stat-card animate-in" style="animation-delay:.1s"><div class="stat-icon bg-month"><i class="bi bi-signpost-2"></i></div><div class="stat-info"><small>Total KM</small><h3 id="statKM">0</h3></div></div></div>
+    <div class="col-xl col-lg-3 col-md-6"><div class="glass-card stat-card animate-in" style="animation-delay:.2s"><div class="stat-icon bg-driver"><i class="bi bi-box-seam"></i></div><div class="stat-info"><small>Total Qty (m³)</small><h3 id="statQty">0</h3></div></div></div>
+    <div class="col-xl col-lg-3 col-md-6"><div class="glass-card stat-card animate-in" style="animation-delay:.3s"><div class="stat-icon" style="background:linear-gradient(135deg,#f44336,#e57373)"><i class="bi bi-hourglass-split"></i></div><div class="stat-info"><small>Open Trips</small><h3 id="statOpen" class="text-danger">0</h3></div></div></div>
+</div>
+
+<div class="glass-card mb-3 animate-in" style="animation-delay:.4s">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <input type="month" class="form-control glass-input" id="filterMonth" style="width:150px" title="Filter by month" onchange="loadChallans()">
+            <select class="form-select glass-input searchable" id="filterVehicle" style="width:170px" onchange="loadChallans()"><option value="">All vehicles</option></select>
+            <select class="form-select glass-input searchable" id="filterDriver" style="width:190px" onchange="loadChallans()"><option value="">All drivers</option></select>
+            <button class="btn btn-sm btn-outline-secondary" onclick="clearFilters()"><i class="bi bi-x-circle"></i> Clear</button>
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-success" onclick="exportExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+        </div>
+    </div>
+</div>
+
+<div class="glass-card animate-in" style="animation-delay:.5s">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0" id="dcTable">
+            <thead>
+                <tr>
+                    <th>Date</th><th>Vehicle</th><th>Driver</th><th>Site</th><th>Area</th>
+                    <th class="text-end">Qty (m³)</th><th>DC No</th>
+                    <th class="text-end">Out KM</th><th class="text-end">In KM</th><th class="text-end">Total KM</th>
+                    <th>Out</th><th>In</th>
+                </tr>
+            </thead>
+            <tbody id="dcBody">
+                <tr><td colspan="12" class="text-center dc-muted py-4">Loading…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function thisMonth() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function fmtDate(s) {
+    s = String(s || '');
+    return s ? s.slice(0, 10) : '';
+}
+function qs() {
+    const p = new URLSearchParams();
+    const m = document.getElementById('filterMonth').value;
+    const v = document.getElementById('filterVehicle').value;
+    const d = document.getElementById('filterDriver').value;
+    if (m) p.set('month', m);
+    if (v) p.set('vehicle', v);
+    if (d) p.set('driver', d);
+    return p.toString();
+}
+function fillSelect(sel, items, keepLabel) {
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">' + keepLabel + '</option>' +
+        items.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    if (items.includes(cur)) sel.value = cur;
+    // rebuild the searchable combobox so the new options show
+    try {
+        if (sel._ss) sel._ss.refresh();
+        else if (window.makeSearchableSelect) window.makeSearchableSelect(sel);
+    } catch (e) {}
+}
+let _loadedFilters = false;
+async function loadChallans() {
+    const body = document.getElementById('dcBody');
+    try {
+        const res = await fetch('/delivery-challans/api/data?' + qs());
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed');
+
+        document.getElementById('statTrips').textContent = data.stats.trips;
+        document.getElementById('statKM').textContent = data.stats.total_km;
+        document.getElementById('statQty').textContent = data.stats.total_qty;
+        document.getElementById('statOpen').textContent = data.stats.open_trips;
+
+        if (!_loadedFilters) {
+            fillSelect(document.getElementById('filterVehicle'), data.vehicles, 'All vehicles');
+            fillSelect(document.getElementById('filterDriver'), data.drivers, 'All drivers');
+            _loadedFilters = true;
+        }
+
+        if (!data.rows.length) {
+            body.innerHTML = '<tr><td colspan="12" class="text-center dc-muted py-4">No delivery challans for this filter.</td></tr>';
+            return;
+        }
+        body.innerHTML = data.rows.map(r => {
+            const open = !(parseFloat(r.InKM) > 0);
+            const inCell = open
+                ? '<span class="dc-badge-open">OPEN</span>'
+                : esc(r.InKM);
+            return `<tr class="${open ? 'dc-open' : ''}">
+                <td>${esc(fmtDate(r.EntryDate))}</td>
+                <td>${esc(r.VehicleNumber)}</td>
+                <td>${esc(r.DriverName)}</td>
+                <td>${esc(r.SiteName)}</td>
+                <td>${esc(r.Area)}</td>
+                <td class="text-end">${esc(r.Qty)}</td>
+                <td>${esc(r.DcNo)}</td>
+                <td class="text-end">${esc(r.OutKM)}</td>
+                <td class="text-end">${inCell}</td>
+                <td class="text-end">${esc(r.TotalKM)}</td>
+                <td>${esc(r.OutTime)}</td>
+                <td>${esc(r.InTime)}</td>
+            </tr>`;
+        }).join('');
+    } catch (e) {
+        body.innerHTML = '<tr><td colspan="12" class="text-center text-danger py-4">' + esc(e.message) + '</td></tr>';
+    }
+}
+function clearFilters() {
+    document.getElementById('filterMonth').value = '';
+    document.getElementById('filterVehicle').value = '';
+    document.getElementById('filterDriver').value = '';
+    loadChallans();
+}
+function exportExcel() {
+    window.location = '/delivery-challans/api/export/excel?' + qs();
+}
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('filterMonth').value = thisMonth();
+    loadChallans();
+});
+</script>
+{% endblock %}
