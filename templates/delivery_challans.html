@@ -100,6 +100,10 @@ function thisMonth() {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
+function todayLocal() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
@@ -202,7 +206,7 @@ function setSelectOptions(sel, items, cur, placeholder) {
 }
 function _fillModal(r) {
     document.getElementById('eChallanID').value = r.ChallanID || '';
-    document.getElementById('eEntryDate').value = fmtDate(r.EntryDate) || (new Date().toISOString().slice(0, 10));
+    document.getElementById('eEntryDate').value = fmtDate(r.EntryDate) || todayLocal();
     setSelectOptions(document.getElementById('eVehicleNumber'), _masterVehicles, r.VehicleNumber || '', '— choose vehicle —');
     setSelectOptions(document.getElementById('eDriverName'), _masterDrivers, r.DriverName || '', '— choose driver —');
     document.getElementById('ePlantName').value = r.PlantName || '';
@@ -235,7 +239,7 @@ function openCreate(scan) {
     const veh = scan.vehicle || '';
     _fillModal({
         ChallanID: '',
-        EntryDate: scan.date || '',
+        EntryDate: todayLocal(),  // file office uploads under today's date, not the challan's printed date
         VehicleNumber: veh,
         DriverName: (veh && _vehDefaultDriver[veh]) || '',
         PlantName: scan.plant_name || '',
