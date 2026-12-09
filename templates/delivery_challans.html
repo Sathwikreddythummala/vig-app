@@ -78,7 +78,7 @@
       <div class="modal-body">
         <input type="hidden" id="eChallanID">
         <div class="row g-3">
-          <div class="col-md-4"><label class="form-label">Date</label><input type="date" class="form-control glass-input" id="eEntryDate"></div>
+          <div class="col-md-4"><label class="form-label">Date <small class="dc-muted">(upload date)</small></label><input type="date" class="form-control glass-input" id="eEntryDate" readonly disabled></div>
           <div class="col-md-4"><label class="form-label">Vehicle</label><select class="form-select glass-input searchable" id="eVehicleNumber" onchange="onEditVehicleChange()"></select></div>
           <div class="col-md-4"><label class="form-label">Driver</label><select class="form-select glass-input searchable" id="eDriverName"></select></div>
           <div class="col-md-6"><label class="form-label">Plant Area <small class="dc-muted">(where it delivers from)</small></label><input type="text" class="form-control glass-input" id="ePlantName"></div>

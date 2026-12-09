@@ -805,7 +805,8 @@ async def add_challan(request: Request):
     vehicle = str(live.get("AssignedVehicle", "")).strip() if live else user.get("assigned_vehicle", "")
     if not vehicle:
         return JSONResponse({"error": "No vehicle assigned to you. Ask the office."}, 400)
-    entry_date = data.get("Date") or datetime.now(_IST).strftime("%Y-%m-%d")
+    # A delivery challan is always dated by when it's uploaded, never the printed challan date.
+    entry_date = datetime.now(_IST).strftime("%Y-%m-%d")
     out_time = str(data.get("OutTime", "")).strip() or datetime.now(_IST).strftime("%H:%M")
     out_km = str(data.get("OutKM", "")).strip()
 
