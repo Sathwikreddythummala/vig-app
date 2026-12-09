@@ -40,17 +40,56 @@
                     <th class="text-end">Qty (m³)</th><th>DC No</th>
                     <th class="text-end">Out KM</th><th class="text-end">In KM</th><th class="text-end">Total KM</th>
                     <th>Out</th><th>In</th>
+                    {% if can_edit %}<th class="text-center">Edit</th>{% endif %}
                 </tr>
             </thead>
             <tbody id="dcBody">
-                <tr><td colspan="12" class="text-center dc-muted py-4">Loading…</td></tr>
+                <tr><td colspan="13" class="text-center dc-muted py-4">Loading…</td></tr>
             </tbody>
         </table>
     </div>
 </div>
+
+{% if can_edit %}
+<div class="modal fade" id="editModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content glass-card">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-pencil-square"></i> Edit Delivery Challan</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="eChallanID">
+        <div class="row g-3">
+          <div class="col-md-4"><label class="form-label">Date</label><input type="date" class="form-control glass-input" id="eEntryDate"></div>
+          <div class="col-md-4"><label class="form-label">Vehicle</label><input type="text" class="form-control glass-input" id="eVehicleNumber"></div>
+          <div class="col-md-4"><label class="form-label">Driver</label><input type="text" class="form-control glass-input" id="eDriverName"></div>
+          <div class="col-md-6"><label class="form-label">Site</label><input type="text" class="form-control glass-input" id="eSiteName"></div>
+          <div class="col-md-3"><label class="form-label">Area</label><input type="text" class="form-control glass-input" id="eArea"></div>
+          <div class="col-md-3"><label class="form-label">Qty (m³)</label><input type="number" step="any" class="form-control glass-input" id="eQty"></div>
+          <div class="col-md-4"><label class="form-label">DC No</label><input type="text" class="form-control glass-input" id="eDcNo"></div>
+          <div class="col-md-4"><label class="form-label">Out KM</label><input type="number" step="any" class="form-control glass-input" id="eOutKM" oninput="recalcTotal()"></div>
+          <div class="col-md-4"><label class="form-label">In KM <small class="dc-muted">(blank = open trip)</small></label><input type="number" step="any" class="form-control glass-input" id="eInKM" oninput="recalcTotal()"></div>
+          <div class="col-md-4"><label class="form-label">Out Time</label><input type="time" class="form-control glass-input" id="eOutTime"></div>
+          <div class="col-md-4"><label class="form-label">In Time</label><input type="time" class="form-control glass-input" id="eInTime"></div>
+          <div class="col-md-4"><label class="form-label">Total KM <small class="dc-muted">(auto)</small></label><input type="text" class="form-control glass-input" id="eTotalKM" readonly></div>
+        </div>
+        <div id="eError" class="text-danger mt-2" style="display:none"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="eSaveBtn" onclick="saveEdit()"><i class="bi bi-check-lg"></i> Save changes</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
+const CAN_EDIT = {{ 'true' if can_edit else 'false' }};
+const COLSPAN = CAN_EDIT ? 13 : 12;
+let _rowsById = {};
 function thisMonth() {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
@@ -103,14 +142,19 @@ async function loadChallans() {
         }
 
         if (!data.rows.length) {
-            body.innerHTML = '<tr><td colspan="12" class="text-center dc-muted py-4">No delivery challans for this filter.</td></tr>';
+            body.innerHTML = '<tr><td colspan="' + COLSPAN + '" class="text-center dc-muted py-4">No delivery challans for this filter.</td></tr>';
             return;
         }
+        _rowsById = {};
         body.innerHTML = data.rows.map(r => {
+            _rowsById[r.ChallanID] = r;
             const open = !(parseFloat(r.InKM) > 0);
             const inCell = open
                 ? '<span class="dc-badge-open">OPEN</span>'
                 : esc(r.InKM);
+            const editCell = CAN_EDIT
+                ? `<td class="text-center"><button class="btn btn-sm btn-outline-primary py-0 px-2" title="Edit" onclick="openEdit('${esc(r.ChallanID)}')"><i class="bi bi-pencil"></i></button></td>`
+                : '';
             return `<tr class="${open ? 'dc-open' : ''}">
                 <td>${esc(fmtDate(r.EntryDate))}</td>
                 <td>${esc(r.VehicleNumber)}</td>
@@ -124,10 +168,81 @@ async function loadChallans() {
                 <td class="text-end">${esc(r.TotalKM)}</td>
                 <td>${esc(r.OutTime)}</td>
                 <td>${esc(r.InTime)}</td>
+                ${editCell}
             </tr>`;
         }).join('');
     } catch (e) {
-        body.innerHTML = '<tr><td colspan="12" class="text-center text-danger py-4">' + esc(e.message) + '</td></tr>';
+        body.innerHTML = '<tr><td colspan="' + COLSPAN + '" class="text-center text-danger py-4">' + esc(e.message) + '</td></tr>';
+    }
+}
+
+let _editModal = null;
+function openEdit(cid) {
+    const r = _rowsById[cid];
+    if (!r) return;
+    document.getElementById('eChallanID').value = cid;
+    document.getElementById('eEntryDate').value = fmtDate(r.EntryDate);
+    document.getElementById('eVehicleNumber').value = r.VehicleNumber || '';
+    document.getElementById('eDriverName').value = r.DriverName || '';
+    document.getElementById('eSiteName').value = r.SiteName || '';
+    document.getElementById('eArea').value = r.Area || '';
+    document.getElementById('eQty').value = r.Qty || '';
+    document.getElementById('eDcNo').value = r.DcNo || '';
+    document.getElementById('eOutKM').value = r.OutKM || '';
+    document.getElementById('eInKM').value = r.InKM || '';
+    document.getElementById('eOutTime').value = (r.OutTime || '').slice(0, 5);
+    document.getElementById('eInTime').value = (r.InTime || '').slice(0, 5);
+    recalcTotal();
+    document.getElementById('eError').style.display = 'none';
+    if (!_editModal) _editModal = new bootstrap.Modal(document.getElementById('editModal'));
+    _editModal.show();
+}
+function recalcTotal() {
+    const out = parseFloat(document.getElementById('eOutKM').value);
+    const inv = document.getElementById('eInKM').value;
+    let t = '';
+    if (String(inv).trim() !== '' && !isNaN(parseFloat(inv)) && !isNaN(out)) {
+        const d = Math.round(parseFloat(inv) - out);
+        t = d >= 0 ? String(d) : '';
+    }
+    document.getElementById('eTotalKM').value = t;
+}
+async function saveEdit() {
+    const btn = document.getElementById('eSaveBtn');
+    const err = document.getElementById('eError');
+    err.style.display = 'none';
+    const payload = {
+        ChallanID: document.getElementById('eChallanID').value,
+        EntryDate: document.getElementById('eEntryDate').value,
+        VehicleNumber: document.getElementById('eVehicleNumber').value,
+        DriverName: document.getElementById('eDriverName').value,
+        SiteName: document.getElementById('eSiteName').value,
+        Area: document.getElementById('eArea').value,
+        Qty: document.getElementById('eQty').value,
+        DcNo: document.getElementById('eDcNo').value,
+        OutKM: document.getElementById('eOutKM').value,
+        InKM: document.getElementById('eInKM').value,
+        OutTime: document.getElementById('eOutTime').value,
+        InTime: document.getElementById('eInTime').value,
+    };
+    btn.disabled = true;
+    try {
+        const res = await fetch('/delivery-challans/api/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Save failed');
+        if (_editModal) _editModal.hide();
+        if (window.showToast) showToast('Entry updated', 'success');
+        _loadedFilters = true; // keep current filter options
+        loadChallans();
+    } catch (e) {
+        err.textContent = e.message;
+        err.style.display = 'block';
+    } finally {
+        btn.disabled = false;
     }
 }
 function clearFilters() {

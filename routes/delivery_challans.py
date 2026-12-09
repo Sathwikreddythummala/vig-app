@@ -1,14 +1,24 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 import io
-from services.sheets_service import get_all_records
+from services.sheets_service import (
+    get_all_records, find_row_by_id, update_row, build_row, add_audit_log, now_str,
+)
 from utils.templates import templates
 
 router = APIRouter(prefix="/delivery-challans", tags=["delivery-challans"])
 
+# Fields an admin/editor may correct from this page.
+EDITABLE = ["EntryDate", "VehicleNumber", "DriverName", "SiteName", "Area",
+            "Qty", "DcNo", "OutKM", "InKM", "OutTime", "InTime"]
+
 
 def get_user(request: Request):
     return request.session.get("user")
+
+
+def _can_edit(user) -> bool:
+    return bool(user and str(user.get("role", "")) in ("admin", "editor"))
 
 
 def _num(x):
@@ -46,8 +56,51 @@ async def challans_page(request: Request):
     if not user:
         return RedirectResponse("/auth/login-page")
     return templates.TemplateResponse(
-        request=request, name="delivery_challans.html", context={"user": user}
+        request=request, name="delivery_challans.html",
+        context={"user": user, "can_edit": _can_edit(user)},
     )
+
+
+@router.post("/api/update")
+async def challans_update(request: Request):
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    if not _can_edit(user):
+        return JSONResponse({"error": "You don't have permission to edit entries."}, 403)
+
+    data = await request.json()
+    cid = str(data.get("ChallanID", "")).strip()
+    if not cid:
+        return JSONResponse({"error": "Missing ChallanID."}, 400)
+    res = find_row_by_id("DeliveryChallans", cid)
+    if not res:
+        return JSONResponse({"error": "Entry not found."}, 404)
+    rn, existing = res
+
+    vals = dict(existing)
+    for f in EDITABLE:
+        if f in data:
+            vals[f] = str(data.get(f, "")).strip()
+
+    # Recompute Total KM from Out/In KM: blank In KM => open trip, blank total.
+    out_km, in_km = vals.get("OutKM", ""), vals.get("InKM", "")
+    if str(in_km).strip():
+        try:
+            diff = int(round(_num(in_km) - _num(out_km)))
+            vals["TotalKM"] = str(diff) if diff >= 0 else ""
+        except Exception:
+            vals["TotalKM"] = ""
+    else:
+        vals["TotalKM"] = ""
+    vals["UpdatedDate"] = now_str()
+
+    update_row("DeliveryChallans", rn, build_row("DeliveryChallans", vals))
+    add_audit_log("UPDATE", "DeliveryChallans", cid,
+                  f"Edited trip DC {vals.get('DcNo') or '-'} "
+                  f"({vals.get('VehicleNumber') or '-'}, {vals.get('DriverName') or '-'})",
+                  user.get("email", ""))
+    return {"success": True, "total_km": vals.get("TotalKM", "")}
 
 
 @router.get("/api/data")
