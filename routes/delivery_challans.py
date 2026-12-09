@@ -10,7 +10,7 @@ from utils.templates import templates
 router = APIRouter(prefix="/delivery-challans", tags=["delivery-challans"])
 
 # Fields an admin/editor may correct from this page.
-EDITABLE = ["EntryDate", "VehicleNumber", "DriverName", "SiteName", "Area",
+EDITABLE = ["EntryDate", "VehicleNumber", "DriverName", "PlantName", "SiteName", "Area",
             "Qty", "DcNo", "OutKM", "InKM", "OutTime", "InTime"]
 
 
@@ -151,9 +151,9 @@ async def challans_export(request: Request, month: str = "", vehicle: str = "", 
         return JSONResponse({"error": "Unauthorized"}, 401)
     import pandas as pd
     rows = _filtered(month, vehicle, driver)
-    cols = ["EntryDate", "VehicleNumber", "DriverName", "SiteName", "Area",
+    cols = ["EntryDate", "VehicleNumber", "DriverName", "PlantName", "SiteName", "Area",
             "Qty", "DcNo", "OutKM", "InKM", "TotalKM", "OutTime", "InTime"]
-    headers = ["Date", "Vehicle", "Driver", "Site", "Area",
+    headers = ["Date", "Vehicle", "Driver", "Plant/Unit", "Site", "Area",
                "Qty (m³)", "DC No", "Out KM", "In KM", "Total KM", "Out Time", "In Time"]
     data = [{h: r.get(c, "") for c, h in zip(cols, headers)} for r in rows]
     df = pd.DataFrame(data, columns=headers)
@@ -206,10 +206,12 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
     parts.append({"type": "text", "text": (
         "Return ONLY a JSON object, no prose, no code fences:\n"
-        '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
+        '{"date": "YYYY-MM-DD or null", "plant_name": "string or null", "site_name": "string or null", "area": "string or null", '
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", '
         '"vehicle_no": "string or null", "out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
+        "plant_name is the supplier plant / unit the material is dispatched FROM (the batching plant/unit name or "
+        "address usually printed at the top of the challan), NOT the delivery site.\n"
         "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
         "qty is the quantity of concrete in cubic metres (m3).\n"
         "vehicle_no is the truck/vehicle registration number printed on the challan (e.g. TG08U3393, "
@@ -227,6 +229,7 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         return err
     data = {
         "date": d.get("date") or "",
+        "plant_name": d.get("plant_name") or "",
         "site_name": d.get("site_name") or "",
         "area": d.get("area") or "",
         "qty": _scan_num(d.get("qty")),
@@ -268,6 +271,7 @@ async def challans_create(request: Request):
         "EntryDate": str(data.get("EntryDate", "")).strip() or now_str()[:10],
         "VehicleNumber": vehicle,
         "DriverName": str(data.get("DriverName", "")).strip(),
+        "PlantName": str(data.get("PlantName", "")).strip(),
         "SiteName": str(data.get("SiteName", "")).strip(),
         "Area": str(data.get("Area", "")).strip(),
         "Qty": str(data.get("Qty", "")).strip(),

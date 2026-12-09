@@ -445,7 +445,7 @@ async def scan_entry(
     parts.append({"type": "text", "text": (
         "Return ONLY a JSON object, no prose, no code fences:\n"
         '{"doc_type": "challan|diesel", "date": "YYYY-MM-DD or null", "odometer_km": integer or null, '
-        '"site_name": "string or null", "area": "string or null", "qty": number or null, '
+        '"plant_name": "string or null", "site_name": "string or null", "area": "string or null", "qty": number or null, '
         '"dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, "rate": number or null, '
         '"amount": number or null, "fuel_station": "string or null"}\n'
@@ -455,7 +455,8 @@ async def scan_entry(
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
         "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
         "dc_no: the delivery challan / DC / delivery note number. invoice_no: the tax invoice or bill number if one is printed. Read both separately when both are present.\n"
-        "If doc_type is 'challan', fill site_name, area, qty (concrete m3), dc_no, invoice_no, out_time; leave the diesel fields null.\n"
+        "plant_name: the supplier plant / unit the material is dispatched FROM (the batching plant / unit name or address usually printed at the top of the challan), NOT the delivery site.\n"
+        "If doc_type is 'challan', fill plant_name, site_name, area, qty (concrete m3), dc_no, invoice_no, out_time; leave the diesel fields null.\n"
         "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
         "Numbers must be plain (no commas, currency symbols or units). Use null for anything you cannot read.\n"
         "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
@@ -475,6 +476,7 @@ async def scan_entry(
     if doc_type == "challan":
         data = {
             "date": d.get("date") or "",
+            "plant_name": d.get("plant_name") or "",
             "site_name": d.get("site_name") or "",
             "area": d.get("area") or "",
             "qty": _scan_num(d.get("qty")),
@@ -708,10 +710,11 @@ async def scan_challan(
         parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
     parts.append({"type": "text", "text": (
         "Return ONLY a JSON object, no prose, no code fences:\n"
-        '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
+        '{"date": "YYYY-MM-DD or null", "plant_name": "string or null", "site_name": "string or null", "area": "string or null", '
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"out_km": integer or null}\n'
         "From the DELIVERY CHALLAN: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
+        "plant_name is the supplier plant/unit the material is dispatched FROM (name/address usually at the top), NOT the delivery site, "
         "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
         "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, "
         "invoice_no is the tax invoice/bill number if one is printed (read both separately when present), "
@@ -772,6 +775,7 @@ async def scan_challan(
             return ""
     out = {
         "date": d.get("date") or "",
+        "plant_name": d.get("plant_name") or "",
         "site_name": d.get("site_name") or "",
         "area": d.get("area") or "",
         "qty": _num(d.get("qty")),
@@ -826,6 +830,7 @@ async def add_challan(request: Request):
         "EntryDate": entry_date,
         "VehicleNumber": vehicle,
         "DriverName": driver_name,
+        "PlantName": str(data.get("PlantName", "")).strip(),
         "SiteName": str(data.get("SiteName", "")).strip(),
         "Area": str(data.get("Area", "")).strip(),
         "Qty": str(data.get("Qty", "")).strip(),

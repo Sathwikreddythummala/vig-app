@@ -121,7 +121,7 @@ SHEET_HEADERS = {
     ],
     "DeliveryChallans": [
         "ChallanID", "EntryDate", "VehicleNumber", "DriverName",
-        "SiteName", "Area", "Qty", "DcNo",
+        "PlantName", "SiteName", "Area", "Qty", "DcNo",
         "OutKM", "InKM", "TotalKM", "OutTime", "InTime",
         "CreatedDate", "UpdatedDate",
     ],

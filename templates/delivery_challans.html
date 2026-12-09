@@ -40,7 +40,7 @@
         <table class="table table-hover align-middle mb-0" id="dcTable">
             <thead>
                 <tr>
-                    <th>Date</th><th>Vehicle</th><th>Driver</th><th>Site</th><th>Area</th>
+                    <th>Date</th><th>Vehicle</th><th>Driver</th><th>Plant/Unit</th><th>Site</th><th>Area</th>
                     <th class="text-end">Qty (m³)</th><th>DC No</th>
                     <th class="text-end">Out KM</th><th class="text-end">In KM</th><th class="text-end">Total KM</th>
                     <th>Out</th><th>In</th>
@@ -68,6 +68,7 @@
           <div class="col-md-4"><label class="form-label">Date</label><input type="date" class="form-control glass-input" id="eEntryDate"></div>
           <div class="col-md-4"><label class="form-label">Vehicle</label><select class="form-select glass-input searchable" id="eVehicleNumber" onchange="onEditVehicleChange()"></select></div>
           <div class="col-md-4"><label class="form-label">Driver</label><select class="form-select glass-input searchable" id="eDriverName"></select></div>
+          <div class="col-md-6"><label class="form-label">Plant / Unit <small class="dc-muted">(delivering from)</small></label><input type="text" class="form-control glass-input" id="ePlantName"></div>
           <div class="col-md-6"><label class="form-label">Site</label><input type="text" class="form-control glass-input" id="eSiteName"></div>
           <div class="col-md-3"><label class="form-label">Area</label><input type="text" class="form-control glass-input" id="eArea"></div>
           <div class="col-md-3"><label class="form-label">Qty (m³)</label><input type="number" step="any" class="form-control glass-input" id="eQty"></div>
@@ -92,7 +93,7 @@
 {% block scripts %}
 <script>
 const CAN_EDIT = {{ 'true' if can_edit else 'false' }};
-const COLSPAN = CAN_EDIT ? 13 : 12;
+const COLSPAN = CAN_EDIT ? 14 : 13;
 let _rowsById = {};
 let _masterVehicles = [], _masterDrivers = [], _vehDefaultDriver = {};
 function thisMonth() {
@@ -168,6 +169,7 @@ async function loadChallans() {
                 <td>${esc(fmtDate(r.EntryDate))}</td>
                 <td>${esc(r.VehicleNumber)}</td>
                 <td>${esc(r.DriverName)}</td>
+                <td>${esc(r.PlantName)}</td>
                 <td>${esc(r.SiteName)}</td>
                 <td>${esc(r.Area)}</td>
                 <td class="text-end">${esc(r.Qty)}</td>
@@ -203,6 +205,7 @@ function _fillModal(r) {
     document.getElementById('eEntryDate').value = fmtDate(r.EntryDate) || (new Date().toISOString().slice(0, 10));
     setSelectOptions(document.getElementById('eVehicleNumber'), _masterVehicles, r.VehicleNumber || '', '— choose vehicle —');
     setSelectOptions(document.getElementById('eDriverName'), _masterDrivers, r.DriverName || '', '— choose driver —');
+    document.getElementById('ePlantName').value = r.PlantName || '';
     document.getElementById('eSiteName').value = r.SiteName || '';
     document.getElementById('eArea').value = r.Area || '';
     document.getElementById('eQty').value = r.Qty || '';
@@ -235,6 +238,7 @@ function openCreate(scan) {
         EntryDate: scan.date || '',
         VehicleNumber: veh,
         DriverName: (veh && _vehDefaultDriver[veh]) || '',
+        PlantName: scan.plant_name || '',
         SiteName: scan.site_name || '', Area: scan.area || '',
         Qty: (scan.qty === 0 ? '' : (scan.qty || '')),
         DcNo: scan.dc_no || '',
@@ -295,6 +299,7 @@ async function saveEdit() {
         EntryDate: document.getElementById('eEntryDate').value,
         VehicleNumber: document.getElementById('eVehicleNumber').value,
         DriverName: document.getElementById('eDriverName').value,
+        PlantName: document.getElementById('ePlantName').value,
         SiteName: document.getElementById('eSiteName').value,
         Area: document.getElementById('eArea').value,
         Qty: document.getElementById('eQty').value,

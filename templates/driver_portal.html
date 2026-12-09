@@ -403,7 +403,7 @@
             if (t === 'challan') {
                 if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); camRetryAll(); return; }
                 var cpayload = {
-                    Date: d.date || todayLocal(), DcNo: d.dc_no || '', SiteName: d.site_name || '',
+                    Date: d.date || todayLocal(), DcNo: d.dc_no || '', PlantName: d.plant_name || '', SiteName: d.site_name || '',
                     Area: d.area || '', Qty: d.qty || '', OutKM: d.out_km || '', OutTime: d.out_time || nowTimeLocal(),
                 };
                 var csres = await fetch('/driver-portal/api/challan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cpayload) });
