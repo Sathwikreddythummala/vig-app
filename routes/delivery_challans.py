@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, File, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 import io
 from services.sheets_service import (
-    get_all_records, find_row_by_id, update_row, build_row, add_audit_log, now_str,
+    get_all_records, find_row_by_id, update_row, build_row, add_audit_log,
+    append_row, gen_id, now_str,
 )
 from utils.templates import templates
 
@@ -114,6 +115,13 @@ async def challans_data(request: Request, month: str = "", vehicle: str = "", dr
     vehicles = sorted({str(r.get("VehicleNumber", "")) for r in all_rows if r.get("VehicleNumber")})
     drivers = sorted({str(r.get("DriverName", "")) for r in all_rows if r.get("DriverName")})
 
+    # master lists (from the Vehicles/Drivers tables) for the admin add/scan form
+    veh_recs = get_all_records("Vehicles")
+    master_vehicles = sorted({str(v.get("VehicleNumber", "")) for v in veh_recs if v.get("VehicleNumber")})
+    veh_default_driver = {str(v.get("VehicleNumber", "")): str(v.get("DefaultDriver", "") or "")
+                          for v in veh_recs if v.get("VehicleNumber")}
+    master_drivers = sorted({str(d.get("DriverName", "")) for d in get_all_records("Drivers") if d.get("DriverName")})
+
     rows = _filtered(month, vehicle, driver)
     total_qty = sum(_num(r.get("Qty")) for r in rows)
     total_km = sum(_num(r.get("TotalKM")) for r in rows)
@@ -129,6 +137,10 @@ async def challans_data(request: Request, month: str = "", vehicle: str = "", dr
         },
         "vehicles": vehicles,
         "drivers": drivers,
+        "master_vehicles": master_vehicles,
+        "master_drivers": master_drivers,
+        "veh_default_driver": veh_default_driver,
+        "can_edit": _can_edit(user),
     })
 
 
@@ -163,3 +175,109 @@ async def challans_export(request: Request, month: str = "", vehicle: str = "", 
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
+
+
+@router.post("/api/scan")
+async def challans_scan(request: Request, receipt: UploadFile | None = File(None), odometer: UploadFile | None = File(None)):
+    """Admin uploads a DC photo (+ optional odometer photo). AI reads the fields
+    and returns them for review. Saves nothing and keeps no image."""
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    if not _can_edit(user):
+        return JSONResponse({"error": "You don't have permission to add entries."}, 403)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Photo scanning isn't set up yet. Ask the office."}, 400)
+    # reuse the driver portal's robust vision helpers
+    from routes.driver_portal import _collect_images, _vision_json, _scan_num, _scan_int
+
+    images = await _collect_images((receipt, "delivery challan"), (odometer, "odometer"))
+    if not images:
+        return JSONResponse({"error": "Please choose a delivery-challan photo first."}, 400)
+
+    parts = [{"type": "text", "text": (
+        "You are reading a photo of a concrete/material DELIVERY CHALLAN (and maybe an odometer photo). "
+        "Extract the trip details for an office data-entry form."
+    )}]
+    for label, mime, b64 in images:
+        parts.append({"type": "text", "text": f"--- {label.upper()} PHOTO ---"})
+        parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+    parts.append({"type": "text", "text": (
+        "Return ONLY a JSON object, no prose, no code fences:\n"
+        '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
+        '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", '
+        '"out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
+        "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
+        "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
+        "qty is the quantity of concrete in cubic metres (m3).\n"
+        "dc_no is the delivery challan / DC number. invoice_no is the tax invoice/bill number if printed "
+        "(read both separately when both are present).\n"
+        "odometer_km: the dashboard odometer reading if a photo of it is included (digits only); otherwise null.\n"
+        "Numbers must be plain (no commas, symbols or units). Use null for anything you cannot read.\n"
+        "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
+        "Never reply with an explanation, apology or any text other than the JSON."
+    )})
+
+    d, err = await _vision_json(parts)
+    if err:
+        return err
+    data = {
+        "date": d.get("date") or "",
+        "site_name": d.get("site_name") or "",
+        "area": d.get("area") or "",
+        "qty": _scan_num(d.get("qty")),
+        # Prefer the DC number; fall back to the invoice number when no DC number is printed.
+        "dc_no": (d.get("dc_no") or d.get("invoice_no") or ""),
+        "out_time": d.get("out_time") or "",
+        "out_km": _scan_int(d.get("odometer_km")),
+    }
+    return {"success": True, "data": data}
+
+
+@router.post("/api/create")
+async def challans_create(request: Request):
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    if not _can_edit(user):
+        return JSONResponse({"error": "You don't have permission to add entries."}, 403)
+
+    data = await request.json()
+    vehicle = str(data.get("VehicleNumber", "")).strip()
+    if not vehicle:
+        return JSONResponse({"error": "Please choose the vehicle."}, 400)
+
+    out_km, in_km = str(data.get("OutKM", "")).strip(), str(data.get("InKM", "")).strip()
+    total = ""
+    if in_km:
+        try:
+            diff = int(round(_num(in_km) - _num(out_km)))
+            total = str(diff) if diff >= 0 else ""
+        except Exception:
+            total = ""
+
+    cid = gen_id("DC")
+    vals = {
+        "ChallanID": cid,
+        "EntryDate": str(data.get("EntryDate", "")).strip() or now_str()[:10],
+        "VehicleNumber": vehicle,
+        "DriverName": str(data.get("DriverName", "")).strip(),
+        "SiteName": str(data.get("SiteName", "")).strip(),
+        "Area": str(data.get("Area", "")).strip(),
+        "Qty": str(data.get("Qty", "")).strip(),
+        "DcNo": str(data.get("DcNo", "")).strip(),
+        "OutKM": out_km,
+        "InKM": in_km,
+        "TotalKM": total,
+        "OutTime": str(data.get("OutTime", "")).strip(),
+        "InTime": str(data.get("InTime", "")).strip(),
+        "CreatedDate": now_str(),
+        "UpdatedDate": now_str(),
+    }
+    append_row("DeliveryChallans", build_row("DeliveryChallans", vals))
+    add_audit_log("CREATE", "DeliveryChallans", cid,
+                  f"Office-added trip DC {vals['DcNo'] or '-'} to {vals['SiteName'] or '-'} "
+                  f"({vehicle}, {vals['DriverName'] or '-'})",
+                  user.get("email", ""))
+    return {"success": True, "challan_id": cid}

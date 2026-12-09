@@ -26,6 +26,10 @@
             <button class="btn btn-sm btn-outline-secondary" onclick="clearFilters()"><i class="bi bi-x-circle"></i> Clear</button>
         </div>
         <div class="d-flex gap-2">
+            {% if can_edit %}
+            <input type="file" id="scanFile" accept="image/*" capture="environment" style="display:none" onchange="onScanFile(this)">
+            <button class="btn btn-sm btn-primary" id="scanBtn" onclick="document.getElementById('scanFile').click()"><i class="bi bi-camera"></i> Upload DC Receipt</button>
+            {% endif %}
             <button class="btn btn-sm btn-outline-success" onclick="exportExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
         </div>
     </div>
@@ -55,15 +59,15 @@
   <div class="modal-dialog modal-dialog-centered modal-lg">
     <div class="modal-content glass-card">
       <div class="modal-header">
-        <h5 class="modal-title"><i class="bi bi-pencil-square"></i> Edit Delivery Challan</h5>
+        <h5 class="modal-title" id="eModalTitle"><i class="bi bi-pencil-square"></i> Edit Delivery Challan</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="eChallanID">
         <div class="row g-3">
           <div class="col-md-4"><label class="form-label">Date</label><input type="date" class="form-control glass-input" id="eEntryDate"></div>
-          <div class="col-md-4"><label class="form-label">Vehicle</label><input type="text" class="form-control glass-input" id="eVehicleNumber"></div>
-          <div class="col-md-4"><label class="form-label">Driver</label><input type="text" class="form-control glass-input" id="eDriverName"></div>
+          <div class="col-md-4"><label class="form-label">Vehicle</label><select class="form-select glass-input searchable" id="eVehicleNumber" onchange="onEditVehicleChange()"></select></div>
+          <div class="col-md-4"><label class="form-label">Driver</label><select class="form-select glass-input searchable" id="eDriverName"></select></div>
           <div class="col-md-6"><label class="form-label">Site</label><input type="text" class="form-control glass-input" id="eSiteName"></div>
           <div class="col-md-3"><label class="form-label">Area</label><input type="text" class="form-control glass-input" id="eArea"></div>
           <div class="col-md-3"><label class="form-label">Qty (m³)</label><input type="number" step="any" class="form-control glass-input" id="eQty"></div>
@@ -90,6 +94,7 @@
 const CAN_EDIT = {{ 'true' if can_edit else 'false' }};
 const COLSPAN = CAN_EDIT ? 13 : 12;
 let _rowsById = {};
+let _masterVehicles = [], _masterDrivers = [], _vehDefaultDriver = {};
 function thisMonth() {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
@@ -129,6 +134,10 @@ async function loadChallans() {
         const res = await fetch('/delivery-challans/api/data?' + qs());
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed');
+
+        _masterVehicles = data.master_vehicles || [];
+        _masterDrivers = data.master_drivers || [];
+        _vehDefaultDriver = data.veh_default_driver || {};
 
         document.getElementById('statTrips').textContent = data.stats.trips;
         document.getElementById('statKM').textContent = data.stats.total_km;
@@ -177,13 +186,23 @@ async function loadChallans() {
 }
 
 let _editModal = null;
-function openEdit(cid) {
-    const r = _rowsById[cid];
-    if (!r) return;
-    document.getElementById('eChallanID').value = cid;
-    document.getElementById('eEntryDate').value = fmtDate(r.EntryDate);
-    document.getElementById('eVehicleNumber').value = r.VehicleNumber || '';
-    document.getElementById('eDriverName').value = r.DriverName || '';
+let _mode = 'edit';
+function setSelectOptions(sel, items, cur, placeholder) {
+    const list = (items || []).slice();
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    sel.innerHTML = '<option value="">' + esc(placeholder) + '</option>' +
+        list.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    sel.value = cur || '';
+    try {
+        if (sel._ss) sel._ss.refresh();
+        else if (window.makeSearchableSelect) window.makeSearchableSelect(sel);
+    } catch (e) {}
+}
+function _fillModal(r) {
+    document.getElementById('eChallanID').value = r.ChallanID || '';
+    document.getElementById('eEntryDate').value = fmtDate(r.EntryDate) || (new Date().toISOString().slice(0, 10));
+    setSelectOptions(document.getElementById('eVehicleNumber'), _masterVehicles, r.VehicleNumber || '', '— choose vehicle —');
+    setSelectOptions(document.getElementById('eDriverName'), _masterDrivers, r.DriverName || '', '— choose driver —');
     document.getElementById('eSiteName').value = r.SiteName || '';
     document.getElementById('eArea').value = r.Area || '';
     document.getElementById('eQty').value = r.Qty || '';
@@ -193,9 +212,67 @@ function openEdit(cid) {
     document.getElementById('eOutTime').value = (r.OutTime || '').slice(0, 5);
     document.getElementById('eInTime').value = (r.InTime || '').slice(0, 5);
     recalcTotal();
+    document.getElementById('eSaveBtn').innerHTML = _mode === 'create'
+        ? '<i class="bi bi-check-lg"></i> Add entry'
+        : '<i class="bi bi-check-lg"></i> Save changes';
     document.getElementById('eError').style.display = 'none';
     if (!_editModal) _editModal = new bootstrap.Modal(document.getElementById('editModal'));
     _editModal.show();
+}
+function openEdit(cid) {
+    const r = _rowsById[cid];
+    if (!r) return;
+    _mode = 'edit';
+    document.getElementById('eModalTitle').innerHTML = '<i class="bi bi-pencil-square"></i> Edit Delivery Challan';
+    _fillModal(r);
+}
+function openCreate(scan) {
+    _mode = 'create';
+    document.getElementById('eModalTitle').innerHTML = '<i class="bi bi-plus-circle"></i> Add Delivery Challan';
+    _fillModal({
+        ChallanID: '',
+        EntryDate: scan.date || '',
+        VehicleNumber: '', DriverName: '',
+        SiteName: scan.site_name || '', Area: scan.area || '',
+        Qty: (scan.qty === 0 ? '' : (scan.qty || '')),
+        DcNo: scan.dc_no || '',
+        OutKM: (scan.out_km === 0 ? '' : (scan.out_km || '')),
+        InKM: '',
+        OutTime: scan.out_time || '', InTime: '',
+    });
+}
+function onEditVehicleChange() {
+    if (_mode !== 'create') return;
+    const v = document.getElementById('eVehicleNumber').value;
+    const drvSel = document.getElementById('eDriverName');
+    const def = _vehDefaultDriver[v];
+    if (def && !drvSel.value) {
+        setSelectOptions(drvSel, _masterDrivers, def, '— choose driver —');
+    }
+}
+async function onScanFile(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    const btn = document.getElementById('scanBtn');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading…';
+    try {
+        const fd = new FormData();
+        fd.append('receipt', file);
+        const res = await fetch('/delivery-challans/api/scan', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Scan failed');
+        openCreate(data.data || {});
+        if (window.showToast) showToast('Photo read — check the details and save', 'info');
+    } catch (e) {
+        if (window.showToast) showToast(e.message, 'error');
+        else alert(e.message);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+    }
 }
 function recalcTotal() {
     const out = parseFloat(document.getElementById('eOutKM').value);
@@ -225,9 +302,15 @@ async function saveEdit() {
         OutTime: document.getElementById('eOutTime').value,
         InTime: document.getElementById('eInTime').value,
     };
+    if (_mode === 'create' && !payload.VehicleNumber) {
+        err.textContent = 'Please choose the vehicle.';
+        err.style.display = 'block';
+        return;
+    }
+    const url = _mode === 'create' ? '/delivery-challans/api/create' : '/delivery-challans/api/update';
     btn.disabled = true;
     try {
-        const res = await fetch('/delivery-challans/api/update', {
+        const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -235,7 +318,7 @@ async function saveEdit() {
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || 'Save failed');
         if (_editModal) _editModal.hide();
-        if (window.showToast) showToast('Entry updated', 'success');
+        if (window.showToast) showToast(_mode === 'create' ? 'Entry added' : 'Entry updated', 'success');
         _loadedFilters = true; // keep current filter options
         loadChallans();
     } catch (e) {

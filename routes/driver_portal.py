@@ -446,7 +446,7 @@ async def scan_entry(
         "Return ONLY a JSON object, no prose, no code fences:\n"
         '{"doc_type": "challan|diesel", "date": "YYYY-MM-DD or null", "odometer_km": integer or null, '
         '"site_name": "string or null", "area": "string or null", "qty": number or null, '
-        '"dc_no": "string or null", "out_time": "HH:MM 24h or null", '
+        '"dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, "rate": number or null, '
         '"amount": number or null, "fuel_station": "string or null"}\n'
         "doc_type: 'challan' when the document is a delivery challan / delivery note for a material or "
@@ -454,7 +454,8 @@ async def scan_entry(
         "fuel/diesel purchase receipt from a petrol bunk (has litres, rate per litre, total amount, bunk name).\n"
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
         "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
-        "If doc_type is 'challan', fill site_name, area, qty (concrete m3), dc_no, out_time; leave the diesel fields null.\n"
+        "dc_no: the delivery challan / DC / delivery note number. invoice_no: the tax invoice or bill number if one is printed. Read both separately when both are present.\n"
+        "If doc_type is 'challan', fill site_name, area, qty (concrete m3), dc_no, invoice_no, out_time; leave the diesel fields null.\n"
         "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
         "Numbers must be plain (no commas, currency symbols or units). Use null for anything you cannot read.\n"
         "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
@@ -477,7 +478,8 @@ async def scan_entry(
             "site_name": d.get("site_name") or "",
             "area": d.get("area") or "",
             "qty": _scan_num(d.get("qty")),
-            "dc_no": d.get("dc_no") or "",
+            # Prefer the DC number; fall back to the invoice number when no DC number is printed.
+            "dc_no": (d.get("dc_no") or d.get("invoice_no") or ""),
             "out_time": d.get("out_time") or "",
             "out_km": odo,
         }
@@ -707,11 +709,13 @@ async def scan_challan(
     parts.append({"type": "text", "text": (
         "Return ONLY a JSON object, no prose, no code fences:\n"
         '{"date": "YYYY-MM-DD or null", "site_name": "string or null", "area": "string or null", '
-        '"qty": number or null, "dc_no": "string or null", "out_time": "HH:MM 24h or null", '
+        '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"out_km": integer or null}\n'
         "From the DELIVERY CHALLAN: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
         "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
-        "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, out_time is the dispatch time if printed. "
+        "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, "
+        "invoice_no is the tax invoice/bill number if one is printed (read both separately when present), "
+        "out_time is the dispatch time if printed. "
         "From the ODOMETER: out_km is the total odometer reading on the dashboard (digits only, ignore trip meters if a total is shown). "
         "Use null for anything not clearly readable. Numbers must be plain (no commas or units)."
     )})
@@ -771,7 +775,8 @@ async def scan_challan(
         "site_name": d.get("site_name") or "",
         "area": d.get("area") or "",
         "qty": _num(d.get("qty")),
-        "dc_no": d.get("dc_no") or "",
+        # Prefer the DC number; fall back to the invoice number when no DC number is printed.
+        "dc_no": (d.get("dc_no") or d.get("invoice_no") or ""),
         "out_time": d.get("out_time") or "",
         "out_km": _int(d.get("out_km")),
     }
