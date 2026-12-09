@@ -35,6 +35,9 @@ class Settings:
     # AI Vision OCR for scanning fuel receipts (Anthropic Claude)
     ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
     OCR_MODEL: str = os.getenv("OCR_MODEL", "claude-haiku-5-5")
+    # Stronger model for office (admin) uploads where accuracy matters more
+    # than speed; low volume, so the extra cost is negligible.
+    OCR_MODEL_ADMIN: str = os.getenv("OCR_MODEL_ADMIN", "claude-sonnet-5-5")
 
 
 settings = Settings()

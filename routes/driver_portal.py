@@ -332,13 +332,14 @@ async def _collect_images(*files_labels):
     return images
 
 
-async def _vision_json(parts):
+async def _vision_json(parts, model=None):
     """Call Claude vision with the given content parts and parse the JSON reply.
     Tolerant of markdown fences, trailing commas and stray prose; retries once
-    if the model doesn't return clean JSON.
+    if the model doesn't return clean JSON. `model` overrides settings.OCR_MODEL.
     Returns (data_dict, None) on success or (None, JSONResponse) on failure."""
     from config import settings
     import json as _json, httpx, re
+    model = model or settings.OCR_MODEL
 
     def _parse(text):
         text = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.MULTILINE).strip()
@@ -357,7 +358,7 @@ async def _vision_json(parts):
     content = list(parts)
     for attempt in range(2):  # one retry if the first reply isn't valid JSON
         body = {
-            "model": settings.OCR_MODEL,
+            "model": model,
             "max_tokens": 700,
             "output_config": {"effort": "low"},
             "messages": [{"role": "user", "content": content}],
@@ -455,12 +456,15 @@ async def scan_entry(
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
         "odometer_km: the odometer / dashboard km reading if it is visible in ANY photo (digits only, ignore trip meters if a total is shown); otherwise null.\n"
         "dc_no: the delivery challan / DC / delivery note number. invoice_no: the tax invoice or bill number if one is printed. Read both separately when both are present.\n"
-        "plant_name: the supplier plant / unit the material is dispatched FROM (the batching plant / unit name or address usually printed at the top of the challan), NOT the delivery site.\n"
+        "plant_name: the SUPPLIER / manufacturer company and plant/unit that ISSUED the challan (the seller name "
+        "and plant address at the TOP, the one whose GSTIN/logo heads the document), NOT the customer. "
+        "site_name: the BUYER / customer the material is delivered TO (Buyer / Bill to / Ship to / Delivery address).\n"
         "If doc_type is 'challan', fill plant_name, site_name, area, qty (concrete m3), dc_no, invoice_no, out_time; leave the diesel fields null.\n"
         "If doc_type is 'diesel', fill fuel_type, litres, rate, amount, fuel_station; leave the challan fields null.\n"
-        "Numbers must be plain (no commas, currency symbols or units). Use null for anything you cannot read.\n"
-        "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
-        "Never reply with an explanation, apology or any text other than the JSON."
+        "Numbers must be plain (no commas, currency symbols or units).\n"
+        "CRITICAL: Transcribe ONLY text you can actually read. If a field is blurry, covered or not clearly legible, "
+        "return null for it — NEVER guess or invent a company name, customer name, address or number. "
+        "Always return the JSON object only — no explanation, apology or code fences."
     )})
 
     d, err = await _vision_json(parts)
@@ -714,13 +718,16 @@ async def scan_challan(
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"out_km": integer or null}\n'
         "From the DELIVERY CHALLAN: date (Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, two-digit YY means 20YY), "
-        "plant_name is the supplier plant/unit the material is dispatched FROM (name/address usually at the top), NOT the delivery site, "
-        "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
+        "plant_name is the SUPPLIER/manufacturer company and plant/unit that ISSUED the challan (seller name/address "
+        "at the top, the one whose GSTIN/logo heads it), NOT the customer, "
+        "site_name is the BUYER/customer the concrete is delivered TO (Buyer/Bill to/Ship to/Delivery address), area is the place/locality, "
         "qty is the quantity of concrete in cubic metres (m3), dc_no is the challan/DC number, "
         "invoice_no is the tax invoice/bill number if one is printed (read both separately when present), "
         "out_time is the dispatch time if printed. "
         "From the ODOMETER: out_km is the total odometer reading on the dashboard (digits only, ignore trip meters if a total is shown). "
-        "Use null for anything not clearly readable. Numbers must be plain (no commas or units)."
+        "Numbers must be plain (no commas or units). "
+        "CRITICAL: Transcribe ONLY what you can actually read; return null for any field that is blurry, covered or "
+        "not clearly legible — NEVER guess or invent a company name, customer name, address or number."
     )})
 
     body = {

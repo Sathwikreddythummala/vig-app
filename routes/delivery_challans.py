@@ -210,21 +210,25 @@ async def challans_scan(request: Request, receipt: UploadFile | None = File(None
         '"qty": number or null, "dc_no": "string or null", "invoice_no": "string or null", '
         '"vehicle_no": "string or null", "out_time": "HH:MM 24h or null", "odometer_km": integer or null}\n'
         "date: Indian DD/MM/YY or DD/MM/YYYY -> YYYY-MM-DD, a two-digit YY means 20YY.\n"
-        "plant_name is the supplier plant / unit the material is dispatched FROM (the batching plant/unit name or "
-        "address usually printed at the top of the challan), NOT the delivery site.\n"
-        "site_name is the customer/site the concrete is delivered to, area is the place/locality, "
+        "plant_name is the SUPPLIER / manufacturer company and its plant/unit that ISSUED the challan "
+        "(the seller's name and plant address printed at the TOP, e.g. 'Prism Johnson Limited', 'UltraTech', "
+        "the company whose GSTIN and logo head the document), NOT the customer.\n"
+        "site_name is the BUYER / customer the material is delivered TO (the 'Buyer', 'Bill to', 'Ship to' or "
+        "'Delivery address' name). area is the delivery place/locality.\n"
         "qty is the quantity of concrete in cubic metres (m3).\n"
         "vehicle_no is the truck/vehicle registration number printed on the challan (e.g. TG08U3393, "
         "AP11AB1234); copy the digits and letters even if spacing differs, else null.\n"
         "dc_no is the delivery challan / DC number. invoice_no is the tax invoice/bill number if printed "
         "(read both separately when both are present).\n"
         "odometer_km: the dashboard odometer reading if a photo of it is included (digits only); otherwise null.\n"
-        "Numbers must be plain (no commas, symbols or units). Use null for anything you cannot read.\n"
-        "Even if a photo is blurry, dark, rotated or at an angle, do your best and ALWAYS return the JSON object. "
-        "Never reply with an explanation, apology or any text other than the JSON."
+        "Numbers must be plain (no commas, symbols or units).\n"
+        "CRITICAL: Transcribe ONLY text you can actually read on the document. If a field is blurry, covered, "
+        "cut off or not clearly legible, return null for it. NEVER guess, infer or invent a company name, "
+        "customer name, address or number — a wrong value is worse than null. The office will fill blanks in.\n"
+        "Always return the JSON object only — no prose, apology or code fences."
     )})
 
-    d, err = await _vision_json(parts)
+    d, err = await _vision_json(parts, model=settings.OCR_MODEL_ADMIN)
     if err:
         return err
     data = {
