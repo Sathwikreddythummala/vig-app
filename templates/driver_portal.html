@@ -359,13 +359,41 @@
         }
         video.srcObject = camStream;
         try { await video.play(); } catch (e) {}
+        maybeEnableTorch(camStream);   // flash ON only at night
         document.getElementById('camBusy').hidden = true;
         document.getElementById('camShutter').disabled = false;
         document.getElementById('camOverlay').hidden = false;
         camRenderPrompt();
     }
+    // ---- Night-only flash: keep the torch ON while the camera is open, but STRICTLY
+    //      only during night hours (6 PM–6 AM). Does nothing by day or if the phone's
+    //      camera has no controllable flash. ----
+    var NIGHT_START_HOUR = 18, NIGHT_END_HOUR = 6;   // 18:00–05:59 counts as night
+    function isNightNow() {
+        var h = new Date().getHours();
+        return (h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR);
+    }
+    async function maybeEnableTorch(stream) {
+        if (!isNightNow()) return;                   // daytime -> never turn on the flash
+        try {
+            var track = stream.getVideoTracks()[0];
+            if (!track || !track.getCapabilities) return;
+            var caps = track.getCapabilities();
+            if (!caps || !caps.torch) return;        // this camera can't control the flash
+            await track.applyConstraints({ advanced: [{ torch: true }] });
+        } catch (e) { /* torch unsupported on this device/browser — ignore silently */ }
+    }
     function stopCamStream() {
-        if (camStream) { camStream.getTracks().forEach(function(t){ t.stop(); }); camStream = null; }
+        if (camStream) {
+            try {
+                var tr = camStream.getVideoTracks()[0];
+                if (tr && tr.getCapabilities && tr.getCapabilities().torch) {
+                    tr.applyConstraints({ advanced: [{ torch: false }] });   // flash off before release
+                }
+            } catch (e) {}
+            camStream.getTracks().forEach(function(t){ t.stop(); });
+            camStream = null;
+        }
         var v = document.getElementById('camVideo'); if (v) v.srcObject = null;
     }
     function closeCamera() {
