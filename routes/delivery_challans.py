@@ -10,8 +10,8 @@ from utils.templates import templates
 router = APIRouter(prefix="/delivery-challans", tags=["delivery-challans"])
 
 # Fields an admin/editor may correct from this page.
-# EntryDate is intentionally excluded — a delivery challan's date is always its upload date.
-EDITABLE = ["VehicleNumber", "DriverName", "PlantName", "SiteName", "Area",
+# EntryDate defaults to the upload date (drivers can't change it), but the office can correct it here.
+EDITABLE = ["EntryDate", "VehicleNumber", "DriverName", "PlantName", "SiteName", "Area",
             "Qty", "DcNo", "OutKM", "InKM", "OutTime", "InTime"]
 
 
@@ -304,8 +304,8 @@ async def challans_create(request: Request):
 
     vals = {
         "ChallanID": cid,
-        # Delivery challans always carry the upload date — never the printed challan date.
-        "EntryDate": now_str()[:10],
+        # Defaults to the upload date; the office may set/correct it from the form.
+        "EntryDate": str(data.get("EntryDate", "") or "").strip() or now_str()[:10],
         "VehicleNumber": vehicle,
         "DriverName": str(data.get("DriverName", "") or "").strip(),
         "PlantName": str(data.get("PlantName", "") or "").strip(),

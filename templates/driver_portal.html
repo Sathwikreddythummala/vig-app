@@ -310,26 +310,36 @@
         document.getElementById('tab-'+name).classList.add('active');
     }
 
-    // ---- Live camera: open once, capture 2 photos (receipt/challan, then vehicle reading), then process ----
+    // ---- Live camera: open once, capture challan + reading, then process.
+    //      On a blurry/unreadable result we re-ask ONLY the photo that failed (named clearly). ----
     var camStream = null;
-    var camShots = [];        // captured blobs in order: [0]=document, [1]=odometer
+    var camShots = [null, null];   // [0]=receipt/challan, [1]=vehicle meter reading
+    var camQueue = [0, 1];         // slots still to capture, in order
+    var camActive = 0;             // slot currently being captured
+    var camRetry = false;          // true while re-asking a blurry photo
     var camThumbUrls = [];
     var camBusy = false;
     var CAM_PROMPTS = [
         { step: 'Photo 1 of 2', en: '📄 Photo of the receipt / challan', te: '📄 రసీదు / ఛలాన్ ఫోటో', hi: '📄 रसीद / चालान की फोटो' },
         { step: 'Photo 2 of 2', en: '🚚 Photo of the vehicle meter reading', te: '🚚 బండి (గాడి) రీడింగ్ ఫోటో', hi: '🚚 गाड़ी की रीडिंग की फोटो' },
     ];
+    var CAM_RETAKE = [
+        { en: '⚠️ The receipt / challan photo was not clear — take it again', te: '⚠️ రసీదు / ఛలాన్ ఫోటో స్పష్టంగా లేదు — మళ్ళీ తీయండి', hi: '⚠️ रसीद / चालान फोटो साफ नहीं थी — दोबारा लें' },
+        { en: '⚠️ The vehicle meter reading photo was not clear — take it again', te: '⚠️ బండి రీడింగ్ ఫోటో స్పష్టంగా లేదు — మళ్ళీ తీయండి', hi: '⚠️ गाड़ी रीडिंग फोटो साफ नहीं थी — दोबारा लें' },
+    ];
+    function camCount() { return camShots.filter(function(b){ return b; }).length; }
     function camRenderPrompt() {
-        var p = CAM_PROMPTS[Math.min(camShots.length, 1)];
-        document.getElementById('camStep').textContent = p.step;
-        document.getElementById('camEn').textContent = p.en;
-        document.getElementById('camTe').textContent = p.te;
-        document.getElementById('camHi').textContent = p.hi;
-        document.getElementById('camRetake').hidden = (camShots.length === 0);
+        var src = camRetry ? CAM_RETAKE[camActive] : CAM_PROMPTS[camActive];
+        document.getElementById('camStep').textContent = camRetry ? 'Retake' : CAM_PROMPTS[camActive].step;
+        document.getElementById('camEn').textContent = src.en;
+        document.getElementById('camTe').textContent = src.te;
+        document.getElementById('camHi').textContent = src.hi;
+        document.getElementById('camRetake').hidden = (camCount() === 0);
         camThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
         camThumbUrls = [];
         var tc = document.getElementById('camThumbs'); tc.innerHTML = '';
         camShots.forEach(function(b){
+            if (!b) return;
             var u = URL.createObjectURL(b); camThumbUrls.push(u);
             var el = document.createElement('div'); el.className = 'ct';
             el.style.backgroundImage = 'url(' + u + ')';
@@ -340,7 +350,7 @@
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             showToast('This phone/browser can’t open the camera here', 'danger'); return;
         }
-        camShots = [];
+        camShots = [null, null]; camQueue = [0, 1]; camActive = 0; camRetry = false;
         var video = document.getElementById('camVideo');
         try {
             camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
@@ -362,12 +372,19 @@
         stopCamStream();
         document.getElementById('camOverlay').hidden = true;
         camThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
-        camThumbUrls = []; camShots = [];
+        camThumbUrls = []; camShots = [null, null]; camQueue = [0, 1]; camActive = 0; camRetry = false;
     }
     function retakeLast() {
         if (camBusy) return;
-        if (camShots.length) camShots.pop();
-        camRenderPrompt();
+        for (var i = camShots.length - 1; i >= 0; i--) {
+            if (camShots[i]) {
+                camShots[i] = null;
+                camActive = i;
+                if (camQueue.indexOf(i) < 0) camQueue.unshift(i);
+                camRenderPrompt();
+                return;
+            }
+        }
     }
     function captureShot() {
         if (camBusy) return;
@@ -380,12 +397,13 @@
         c.height = Math.round(v.videoHeight * scale);
         c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
         c.toBlob(function(blob){
-            if (blob) camShots.push(blob);
-            if (camShots.length >= 2) processShots();
-            else camRenderPrompt();   // advance to Photo 2 of 2
+            if (blob) camShots[camActive] = blob;
+            camQueue.shift();                     // this slot is done
+            if (camQueue.length) { camActive = camQueue[0]; camRenderPrompt(); }
+            else processShots();
         }, 'image/jpeg', 0.82);
     }
-    // Both photos captured: scan (classify challan vs diesel) and save to the right place.
+    // All needed photos captured: scan (classify challan vs diesel), then save to the right place.
     async function processShots() {
         if (camBusy) return;
         camBusy = true;
@@ -394,14 +412,17 @@
         document.getElementById('camBusy').hidden = false;
         try {
             var fd = new FormData();
-            fd.append('document', camShots[0], 'document.jpg');
+            if (camShots[0]) fd.append('document', camShots[0], 'document.jpg');
             if (camShots[1]) fd.append('odometer', camShots[1], 'odometer.jpg');
             var res = await fetch('/driver-portal/api/entry/scan', { method: 'POST', body: fd });
             var data = await res.json();
-            if (!data.success) { showToast(data.error || 'Could not read the photo — try again', 'danger'); camRetryAll(); return; }
+            if (!data.success) { reaskBlurry([0, 1], data.error); return; }
             var t = data.doc_type, d = data.data;
             if (t === 'challan') {
-                if (!d.out_km && !d.dc_no && !d.site_name) { showToast("Couldn't read the challan — try again", 'danger'); camRetryAll(); return; }
+                var bad = [];
+                if (!(d.dc_no || d.site_name || d.plant_name || d.qty)) bad.push(0);   // challan unreadable
+                if (camShots[1] && !d.out_km) bad.push(1);                             // meter reading unreadable
+                if (bad.length) { reaskBlurry(bad); return; }
                 var cpayload = {
                     Date: d.date || todayLocal(), DcNo: d.dc_no || '', PlantName: d.plant_name || '', SiteName: d.site_name || '',
                     Area: d.area || '', Qty: d.qty || '', OutKM: d.out_km || '', OutTime: d.out_time || nowTimeLocal(),
@@ -411,9 +432,9 @@
                 if (csdata.success) {
                     showToast('🚚 Trip saved' + (d.site_name ? ': ' + d.site_name : '') + (d.out_km ? ' · Out KM ' + d.out_km : '') + (csdata.closed_prev ? " · prev In KM filled" : ''), 'success');
                     finishCamera();
-                } else { showToast(csdata.error || 'Save failed', 'danger'); camRetryAll(); }
+                } else { reaskBlurry([0, 1], csdata.error || 'Save failed'); }
             } else {
-                if (!d.amount || parseFloat(d.amount) <= 0) { showToast("Couldn't read the amount — try again", 'danger'); camRetryAll(); return; }
+                if (!d.amount || parseFloat(d.amount) <= 0) { reaskBlurry([0]); return; }   // receipt amount unreadable
                 var fpayload = {
                     Date: d.date || todayLocal(), Amount: parseFloat(d.amount), Litres: d.litres || '',
                     Kilometre: d.kilometre || '', FuelType: d.fuel_type || 'Diesel', PaymentMode: 'Cash',
@@ -424,9 +445,9 @@
                 if (fsdata.success) {
                     showToast('⛽ Diesel saved: ₹' + d.amount + (d.litres ? ' · ' + d.litres + 'L' : '') + (d.kilometre ? ' · ' + d.kilometre + ' km' : ''), 'success');
                     finishCamera();
-                } else { showToast(fsdata.error || 'Save failed', 'danger'); camRetryAll(); }
+                } else { reaskBlurry([0], fsdata.error || 'Save failed'); }
             }
-        } catch (err) { showToast('Scan / save failed', 'danger'); camRetryAll(); }
+        } catch (err) { reaskBlurry([0, 1], 'Network problem — please try again'); }
         finally { camBusy = false; }
     }
     function finishCamera() {
@@ -434,12 +455,16 @@
         closeCamera();
         loadMyData();
     }
-    // On failure: drop the shots and let the driver retake, keeping the camera open.
-    function camRetryAll() {
-        camShots = [];
+    // Keep the clear photo(s); re-ask ONLY the blurry slot(s), naming which one.
+    function reaskBlurry(slots, errMsg) {
         document.getElementById('camBusy').hidden = true;
         document.getElementById('camShutter').disabled = false;
         if (!camStream) { closeCamera(); return; }
+        slots.forEach(function(i){ camShots[i] = null; });
+        camQueue = slots.slice();
+        camActive = camQueue[0];
+        camRetry = true;
+        showToast(errMsg || CAM_RETAKE[camActive].en, 'danger');
         camRenderPrompt();
     }
     function renderChallans(containerId, entries) {
