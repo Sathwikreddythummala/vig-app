@@ -1,0 +1,42 @@
+{
+  "packageId": "com.vigneshwara.fleetdriver",
+  "host": "vig-app.onrender.com",
+  "name": "Vigneshwara Fleet - Driver",
+  "launcherName": "Fleet Driver",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#FFD54F",
+  "themeColorDark": "#1A1A1A",
+  "navigationColor": "#FFD54F",
+  "navigationColorDark": "#1A1A1A",
+  "navigationDividerColor": "#FFD54F",
+  "navigationDividerColorDark": "#1A1A1A",
+  "backgroundColor": "#FFF9C4",
+  "enableNotifications": false,
+  "startUrl": "/driver-portal",
+  "iconUrl": "https://vig-app.onrender.com/static/img/driver-icon-512.png",
+  "maskableIconUrl": "https://vig-app.onrender.com/static/img/driver-icon-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "driver"
+  },
+  "appVersionName": "1.0.0",
+  "appVersion": 1,
+  "webManifestUrl": "https://vig-app.onrender.com/static/driver.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://vig-app.onrender.com/driver-portal",
+  "minSdkVersion": 21,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "appVersionCode": 1
+}

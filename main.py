@@ -127,17 +127,32 @@ async def company_profile_page(request: Request):
 
 @app.get("/.well-known/assetlinks.json")
 async def assetlinks():
-    """Digital Asset Links so the Android driver app (TWA) opens without a URL bar."""
+    """Digital Asset Links so the Android driver app (TWA) opens without a URL bar.
+
+    The SHA-256 fingerprint(s) here MUST match the key that signs the installed app.
+    With Google Play App Signing, that is the 'App signing key' fingerprint shown in
+    Play Console -> Test and release -> Setup -> App signing. Add it (and keep the
+    upload-key one) via the env var TWA_SHA256_FINGERPRINTS (comma-separated) so you
+    don't need a code change. TWA_PACKAGE_NAME can override the package id.
+    """
     from fastapi.responses import JSONResponse as _JSON
+    pkg = os.getenv("TWA_PACKAGE_NAME", "com.vigneshwara.fleetdriver")
+    # Default = the upload/local keystore fingerprint committed earlier.
+    default_fp = "3B:C2:0D:86:BC:B2:3C:06:57:13:31:08:CB:EC:F9:D6:6F:DB:7C:25:AC:19:87:9A:02:07:E9:98:A3:03:73:4A"
+    candidates = [default_fp] + os.getenv("TWA_SHA256_FINGERPRINTS", "").split(",")
+    seen = set()
+    fingerprints = []
+    for f in (c.strip().upper() for c in candidates):
+        if f and f not in seen:
+            seen.add(f)
+            fingerprints.append(f)
     return _JSON([
         {
             "relation": ["delegate_permission/common.handle_all_urls"],
             "target": {
                 "namespace": "android_app",
-                "package_name": "com.vigneshwara.fleetdriver",
-                "sha256_cert_fingerprints": [
-                    "3B:C2:0D:86:BC:B2:3C:06:57:13:31:08:CB:EC:F9:D6:6F:DB:7C:25:AC:19:87:9A:02:07:E9:98:A3:03:73:4A"
-                ],
+                "package_name": pkg,
+                "sha256_cert_fingerprints": fingerprints,
             },
         }
     ])

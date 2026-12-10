@@ -1,0 +1,20 @@
+# Bubblewrap / Android build artifacts and secrets — never commit these
+*.keystore
+*.jks
+*.keystore.pem
+android.keystore
+app-release-*.aab
+app-release-*.apk
+*.aab
+*.apk
+assetlinks.json
+/app/
+/.gradle/
+/build/
+local.properties
+gradlew
+gradlew.bat
+gradle/
+settings.gradle
+build.gradle
+store_icon.png
