@@ -1,4 +1,6 @@
 # Bubblewrap / Android build artifacts and secrets — never commit these
+keystore.properties
+sathwik
 *.keystore
 *.jks
 *.keystore.pem
@@ -18,3 +20,5 @@ gradle/
 settings.gradle
 build.gradle
 store_icon.png
+gradle.properties
+manifest-checksum.txt
