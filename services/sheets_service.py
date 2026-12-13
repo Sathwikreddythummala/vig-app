@@ -130,6 +130,13 @@ SHEET_HEADERS = {
     "ChallanReceipts": [
         "ChallanID", "Mime", "Data", "CreatedDate",
     ],
+    # Daily "CEO standup" log — one row per day, holds the money snapshot + the
+    # owner's answers + the agent's generated brief/suggestions.
+    "StandupNotes": [
+        "StandupID", "Date", "CreditedToday", "CreditedMonth", "OutstandingTotal",
+        "Wins", "Blockers", "FollowUps", "Notes", "AgentBrief",
+        "CreatedBy", "CreatedDate", "UpdatedDate",
+    ],
 }
 
 

@@ -1,0 +1,215 @@
+"""Daily CEO Standup module.
+
+A once-a-day owner's cockpit for Vigneshwara Enterprises:
+  - the money picture (credited today / this month, outstanding, overdue),
+  - a short standup form (wins / blockers / follow-ups / notes),
+  - a saved, dated log you (and the daily agent) build on over time.
+
+The financial numbers come straight from the app's own data:
+  - "credited" = Receivables.Amount by ReceiveDate (money actually received),
+  - "outstanding" = Billing.BalanceAmount on bills not fully paid.
+"""
+from fastapi import APIRouter, Request, Form
+from fastapi.responses import JSONResponse
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from collections import defaultdict
+
+from services.sheets_service import (
+    get_all_records, build_row, append_row, update_row,
+    gen_id, now_str, add_audit_log,
+)
+from utils.templates import templates
+
+IST = ZoneInfo("Asia/Kolkata")
+router = APIRouter(tags=["standup"])
+
+
+def _user(request: Request):
+    return request.session.get("user")
+
+
+def _f(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+@router.get("/standup")
+async def standup_page(request: Request):
+    user = _user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/auth/login-page")
+    return templates.TemplateResponse(request=request, name="standup.html", context={"user": user})
+
+
+def compute_brief(target_date: str = ""):
+    """Build the money snapshot for a given day (defaults to today, IST)."""
+    today = datetime.now(IST).date()
+    if target_date:
+        try:
+            today = datetime.strptime(target_date, "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    today_s = today.strftime("%Y-%m-%d")
+    month_s = today.strftime("%Y-%m")
+    week_start = today - timedelta(days=today.weekday())  # Monday
+
+    receivables = get_all_records("Receivables")
+    credited_today = credited_week = credited_month = 0.0
+    recent_credits = []
+    for r in receivables:
+        d = str(r.get("ReceiveDate", ""))[:10]
+        amt = _f(r.get("Amount"))
+        if not d:
+            continue
+        if d == today_s:
+            credited_today += amt
+        if d[:7] == month_s:
+            credited_month += amt
+        try:
+            dd = datetime.strptime(d, "%Y-%m-%d").date()
+            if week_start <= dd <= today:
+                credited_week += amt
+        except ValueError:
+            pass
+        recent_credits.append({
+            "date": d, "amount": amt,
+            "vendor": r.get("VendorName", ""),
+            "bill": r.get("BillID", ""),
+            "mode": r.get("PaymentMode", ""),
+            "ref": r.get("ReferenceNumber", ""),
+        })
+    recent_credits.sort(key=lambda x: x["date"], reverse=True)
+
+    billing = get_all_records("Billing")
+    outstanding_total = 0.0
+    overdue_total = 0.0
+    by_vendor = defaultdict(float)
+    overdue = []
+    cutoff = today - timedelta(days=30)
+    for b in billing:
+        bal = _f(b.get("BalanceAmount"))
+        if bal <= 0:
+            continue
+        outstanding_total += bal
+        by_vendor[str(b.get("VendorName", "") or "Unknown")] += bal
+        inv_date = str(b.get("InvoiceDate", ""))[:10]
+        is_overdue = False
+        if inv_date:
+            try:
+                if datetime.strptime(inv_date, "%Y-%m-%d").date() < cutoff:
+                    is_overdue = True
+            except ValueError:
+                pass
+        if is_overdue:
+            overdue_total += bal
+            overdue.append({
+                "invoice": b.get("InvoiceNumber", ""),
+                "vendor": b.get("VendorName", ""),
+                "balance": bal,
+                "date": inv_date,
+            })
+    overdue.sort(key=lambda x: x["balance"], reverse=True)
+    top_vendors = sorted(
+        ({"vendor": k, "balance": v} for k, v in by_vendor.items()),
+        key=lambda x: x["balance"], reverse=True,
+    )
+
+    # This month's billing totals for context
+    billed_month = sum(_f(b.get("TotalAmount")) for b in billing
+                       if (str(b.get("PaymentMonth", "")) or str(b.get("InvoiceDate", ""))[:7]) == month_s)
+
+    return {
+        "date": today_s,
+        "month": month_s,
+        "credited_today": round(credited_today, 2),
+        "credited_week": round(credited_week, 2),
+        "credited_month": round(credited_month, 2),
+        "billed_month": round(billed_month, 2),
+        "outstanding_total": round(outstanding_total, 2),
+        "overdue_total": round(overdue_total, 2),
+        "overdue": overdue[:15],
+        "top_vendors": top_vendors[:8],
+        "recent_credits": recent_credits[:15],
+    }
+
+
+@router.get("/api/standup/brief")
+async def standup_brief(request: Request, date: str = ""):
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    return compute_brief(date)
+
+
+@router.get("/api/standup/today")
+async def standup_today(request: Request, date: str = ""):
+    """Return an existing standup note for the given date (to prefill the form)."""
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    day = date or datetime.now(IST).strftime("%Y-%m-%d")
+    for n in get_all_records("StandupNotes"):
+        if str(n.get("Date", ""))[:10] == day:
+            return {"note": n}
+    return {"note": None}
+
+
+@router.get("/api/standup/notes")
+async def standup_notes(request: Request, limit: int = 60):
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    notes = get_all_records("StandupNotes")
+    notes.sort(key=lambda x: str(x.get("Date", "")), reverse=True)
+    return {"notes": notes[:limit]}
+
+
+@router.post("/api/standup/save")
+async def standup_save(
+    request: Request,
+    date: str = Form(""),
+    wins: str = Form(""),
+    blockers: str = Form(""),
+    followups: str = Form(""),
+    notes: str = Form(""),
+    agent_brief: str = Form(""),
+):
+    user = _user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    day = date or datetime.now(IST).strftime("%Y-%m-%d")
+    brief = compute_brief(day)
+
+    # One note per day — update if it already exists.
+    existing = None
+    for n in get_all_records("StandupNotes"):
+        if str(n.get("Date", ""))[:10] == day:
+            existing = n
+            break
+
+    vals = {
+        "Date": day,
+        "CreditedToday": brief["credited_today"],
+        "CreditedMonth": brief["credited_month"],
+        "OutstandingTotal": brief["outstanding_total"],
+        "Wins": wins,
+        "Blockers": blockers,
+        "FollowUps": followups,
+        "Notes": notes,
+        "AgentBrief": agent_brief,
+        "CreatedBy": user.get("email", ""),
+        "UpdatedDate": now_str(),
+    }
+    if existing:
+        vals["StandupID"] = existing.get("StandupID")
+        vals["CreatedDate"] = existing.get("CreatedDate", now_str())
+        update_row("StandupNotes", vals["StandupID"], build_row("StandupNotes", vals))
+        action = "Updated"
+    else:
+        vals["StandupID"] = gen_id("STND")
+        vals["CreatedDate"] = now_str()
+        append_row("StandupNotes", build_row("StandupNotes", vals))
+        action = "Created"
+    add_audit_log(action, "Standup", vals["StandupID"], f"Standup for {day}", user.get("email", ""))
+    return {"ok": True, "id": vals["StandupID"], "action": action}

@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Daily Standup - Vigneshwara Enterprises{% endblock %}
+{% block page_title %}Daily Standup{% endblock %}
+{% block content %}
+
+<!-- Date selector -->
+<div class="glass-card mb-4 animate-in">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <button class="btn btn-outline-warning btn-sm" onclick="changeDay(-1)"><i class="bi bi-chevron-left"></i></button>
+            <input type="date" class="form-control glass-input" id="standupDate" style="width:180px" onchange="loadAll()">
+            <button class="btn btn-outline-warning btn-sm" onclick="changeDay(1)"><i class="bi bi-chevron-right"></i></button>
+            <button class="btn btn-outline-secondary btn-sm" onclick="goToday()"><i class="bi bi-calendar-check"></i> Today</button>
+        </div>
+        <span id="dayLabel" class="fw-bold text-warning fs-5"></span>
+    </div>
+</div>
+
+<!-- Money snapshot -->
+<div class="row g-3 mb-3">
+    <div class="col-xl-3 col-md-6">
+        <div class="glass-card stat-card animate-in" style="animation-delay:0.05s">
+            <div class="stat-icon" style="background:#17a2b8"><i class="bi bi-cash-coin"></i></div>
+            <div class="stat-info"><small>Credited Today</small><h3 id="sCreditToday">₹0</h3></div>
+        </div>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <div class="glass-card stat-card animate-in" style="animation-delay:0.1s">
+            <div class="stat-icon" style="background:#28a745"><i class="bi bi-graph-up-arrow"></i></div>
+            <div class="stat-info"><small>Credited This Month</small><h3 id="sCreditMonth">₹0</h3></div>
+        </div>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <div class="glass-card stat-card animate-in" style="animation-delay:0.15s">
+            <div class="stat-icon" style="background:#dc3545"><i class="bi bi-hourglass-split"></i></div>
+            <div class="stat-info"><small>Outstanding (total)</small><h3 id="sOutstanding">₹0</h3></div>
+        </div>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <div class="glass-card stat-card animate-in" style="animation-delay:0.2s">
+            <div class="stat-icon" style="background:#fd7e14"><i class="bi bi-exclamation-triangle"></i></div>
+            <div class="stat-info"><small>Overdue (&gt;30 days)</small><h3 id="sOverdue">₹0</h3></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <!-- Left: the standup form -->
+    <div class="col-lg-7">
+        <div class="glass-card animate-in">
+            <h5 class="fw-bold mb-3"><i class="bi bi-clipboard-check text-warning me-1"></i> Today's Standup</h5>
+
+            <div id="agentBriefBox" class="alert alert-light border mb-3" style="display:none;white-space:pre-wrap;font-size:0.9rem"></div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold"><i class="bi bi-trophy text-success me-1"></i>Wins / collected today</label>
+                <textarea class="form-control glass-input" id="fWins" rows="2" placeholder="What came in, approvals received, work closed..."></textarea>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-semibold"><i class="bi bi-cone-striped text-danger me-1"></i>Blockers</label>
+                <textarea class="form-control glass-input" id="fBlockers" rows="2" placeholder="Payments stuck, breakdowns, disputes, approvals pending..."></textarea>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-semibold"><i class="bi bi-telephone text-primary me-1"></i>Follow-ups (who to chase)</label>
+                <textarea class="form-control glass-input" id="fFollow" rows="2" placeholder="Call Ultratech Uppal accounts, remind driver X..."></textarea>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-semibold"><i class="bi bi-journal-text me-1"></i>Notes</label>
+                <textarea class="form-control glass-input" id="fNotes" rows="2" placeholder="Anything else worth recording..."></textarea>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <button class="btn btn-warning" onclick="saveStandup()"><i class="bi bi-save me-1"></i>Save standup</button>
+                <span id="saveStatus" class="text-muted small"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right: money detail -->
+    <div class="col-lg-5">
+        <div class="glass-card animate-in mb-3">
+            <h6 class="fw-bold mb-2"><i class="bi bi-exclamation-circle text-danger me-1"></i>Overdue bills</h6>
+            <div id="overdueList" class="small text-muted">Loading…</div>
+        </div>
+        <div class="glass-card animate-in mb-3">
+            <h6 class="fw-bold mb-2"><i class="bi bi-building me-1"></i>Who owes the most</h6>
+            <div id="vendorList" class="small text-muted">Loading…</div>
+        </div>
+        <div class="glass-card animate-in">
+            <h6 class="fw-bold mb-2"><i class="bi bi-cash-stack text-success me-1"></i>Recent credits</h6>
+            <div id="creditList" class="small text-muted">Loading…</div>
+        </div>
+    </div>
+</div>
+
+<!-- History -->
+<div class="glass-card animate-in mt-3">
+    <h5 class="fw-bold mb-3"><i class="bi bi-clock-history text-warning me-1"></i> Past standups</h5>
+    <div id="historyList" class="small text-muted">Loading…</div>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+function inr(n){ return '₹' + Math.round(Number(n)||0).toLocaleString('en-IN'); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function setDate(d){ document.getElementById('standupDate').value = d; }
+function getDate(){ return document.getElementById('standupDate').value; }
+
+function changeDay(delta){
+    const d = new Date(getDate() + 'T00:00:00');
+    d.setDate(d.getDate() + delta);
+    setDate(d.toISOString().slice(0,10));
+    loadAll();
+}
+function goToday(){ setDate(new Date().toISOString().slice(0,10)); loadAll(); }
+
+async function loadBrief(){
+    const d = getDate();
+    const r = await fetch('/api/standup/brief?date=' + d);
+    const b = await r.json();
+    document.getElementById('sCreditToday').textContent = inr(b.credited_today);
+    document.getElementById('sCreditMonth').textContent = inr(b.credited_month);
+    document.getElementById('sOutstanding').textContent = inr(b.outstanding_total);
+    document.getElementById('sOverdue').textContent = inr(b.overdue_total);
+    document.getElementById('dayLabel').textContent = new Date(d+'T00:00:00').toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+
+    const ov = b.overdue || [];
+    document.getElementById('overdueList').innerHTML = ov.length ? ov.map(x =>
+        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.invoice)} · ${esc(x.vendor)}<br><span class="text-muted" style="font-size:.75rem">${esc(x.date)}</span></span><span class="fw-semibold text-danger">${inr(x.balance)}</span></div>`
+    ).join('') : '<span class="text-success">Nothing overdue 🎉</span>';
+
+    const vl = b.top_vendors || [];
+    document.getElementById('vendorList').innerHTML = vl.length ? vl.map(x =>
+        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.vendor)}</span><span class="fw-semibold">${inr(x.balance)}</span></div>`
+    ).join('') : '<span class="text-success">All settled</span>';
+
+    const cl = b.recent_credits || [];
+    document.getElementById('creditList').innerHTML = cl.length ? cl.map(x =>
+        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.date)} · ${esc(x.vendor||'—')}<br><span class="text-muted" style="font-size:.75rem">${esc(x.mode||'')} ${esc(x.ref||'')}</span></span><span class="fw-semibold text-success">${inr(x.amount)}</span></div>`
+    ).join('') : '<span class="text-muted">No credits recorded</span>';
+}
+
+async function loadToday(){
+    const d = getDate();
+    const r = await fetch('/api/standup/today?date=' + d);
+    const j = await r.json();
+    const n = j.note;
+    document.getElementById('fWins').value = n ? (n.Wins||'') : '';
+    document.getElementById('fBlockers').value = n ? (n.Blockers||'') : '';
+    document.getElementById('fFollow').value = n ? (n.FollowUps||'') : '';
+    document.getElementById('fNotes').value = n ? (n.Notes||'') : '';
+    const ab = document.getElementById('agentBriefBox');
+    if (n && n.AgentBrief){ ab.style.display='block'; ab.innerHTML = '<strong>Agent brief:</strong>\n' + esc(n.AgentBrief); }
+    else { ab.style.display='none'; }
+    document.getElementById('saveStatus').textContent = n ? ('Saved ' + (n.UpdatedDate||n.CreatedDate||'')) : '';
+}
+
+async function saveStandup(){
+    const fd = new FormData();
+    fd.append('date', getDate());
+    fd.append('wins', document.getElementById('fWins').value);
+    fd.append('blockers', document.getElementById('fBlockers').value);
+    fd.append('followups', document.getElementById('fFollow').value);
+    fd.append('notes', document.getElementById('fNotes').value);
+    document.getElementById('saveStatus').textContent = 'Saving…';
+    const r = await fetch('/api/standup/save', { method:'POST', body: fd });
+    const j = await r.json();
+    document.getElementById('saveStatus').textContent = j.ok ? ('✓ ' + j.action + ' at ' + new Date().toLocaleTimeString('en-IN')) : ('Error: ' + (j.error||'failed'));
+    loadHistory();
+}
+
+async function loadHistory(){
+    const r = await fetch('/api/standup/notes?limit=60');
+    const j = await r.json();
+    const rows = (j.notes||[]);
+    document.getElementById('historyList').innerHTML = rows.length ? (
+        '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>'
+        + '<th>Date</th><th class="text-end">Credited</th><th class="text-end">Outstanding</th><th>Wins</th><th>Blockers</th></tr></thead><tbody>'
+        + rows.map(n => `<tr>
+            <td class="fw-semibold">${esc(String(n.Date).slice(0,10))}</td>
+            <td class="text-end text-success">${inr(n.CreditedToday)}</td>
+            <td class="text-end">${inr(n.OutstandingTotal)}</td>
+            <td style="max-width:220px">${esc(n.Wins||'')}</td>
+            <td style="max-width:220px">${esc(n.Blockers||'')}</td>
+          </tr>`).join('')
+        + '</tbody></table></div>'
+    ) : '<span class="text-muted">No standups saved yet.</span>';
+}
+
+function loadAll(){ loadBrief(); loadToday(); }
+
+document.addEventListener('DOMContentLoaded', function(){
+    goToday();
+    loadHistory();
+});
+</script>
+{% endblock %}

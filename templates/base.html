@@ -25,6 +25,7 @@
             </div>
             <ul class="sidebar-nav">
                 <li><a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}"><i class="bi bi-speedometer2"></i><span>Dashboard</span></a></li>
+                <li><a href="/standup" class="nav-link {% if '/standup' in request.url.path %}active{% endif %}"><i class="bi bi-clipboard-check"></i><span>Daily Standup</span></a></li>
                 <li><a href="/expenses" class="nav-link {% if '/expenses' in request.url.path %}active{% endif %}"><i class="bi bi-cash-stack"></i><span>Expenses</span></a></li>
                 <li><a href="/fuel" class="nav-link {% if '/fuel' in request.url.path %}active{% endif %}"><i class="bi bi-fuel-pump"></i><span>Fuel</span></a></li>
                 <li><a href="/delivery-challans" class="nav-link {% if '/delivery-challans' in request.url.path %}active{% endif %}"><i class="bi bi-receipt"></i><span>Delivery Challans</span></a></li>
