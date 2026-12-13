@@ -230,8 +230,11 @@ def _build_meeting_system(b):
         "3. Cover: what got collected today, the biggest blocker, who to follow up (name the "
         "biggest overdue vendors), and one move to grow.\n"
         "4. React to each answer: a quick acknowledgement plus a sharp follow-up or suggestion.\n"
-        "5. After about 4-6 exchanges, wrap up: give 2-3 concrete actions for today, then close.\n"
-        "The owner may speak English, Telugu, or a mix - reply in the SAME language they use.\n\n"
+        "5. After about 4-6 exchanges, wrap up: give 2-3 concrete actions for today, then close.\n\n"
+        "LANGUAGE RULE (STRICT): Speak ONLY in English, Telugu, or Tinglish (Telugu-English mix). "
+        "NEVER use Hindi - no Hindi words, no Devanagari, not even common Hindi fillers. If the owner "
+        "writes Telugu in Roman letters, reply the same way (Tinglish). Match the owner's language, "
+        "but Hindi is never allowed under any circumstance.\n\n"
         "WHEN THE STANDUP IS COMPLETE, end your final message with this marker on its own line:\n"
         f"{DONE_MARKER}\n"
         '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
