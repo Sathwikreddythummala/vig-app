@@ -208,39 +208,96 @@ async def standup_brief(request: Request, date: str = ""):
 # ----------------------------------------------------------------------------
 # Live voice standup: Claude runs the meeting, reacts, and saves the summary.
 # ----------------------------------------------------------------------------
-def _build_meeting_system(b):
-    ov = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("overdue", [])[:4]) or "none"
+def _meeting_context(day):
+    """History the partner 'remembers': last-month trend + recent standups."""
+    try:
+        d = datetime.strptime(day, "%Y-%m-%d")
+    except Exception:
+        d = datetime.now(IST)
+    last_month = (d.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+    rec = get_all_records("Receivables")
+    cred_last = sum(_f(r.get("Amount")) for r in rec
+                    if str(r.get("ReceiveDate", ""))[:7] == last_month)
+    billing = get_all_records("Billing")
+    billed_last = sum(_f(bb.get("TotalAmount")) for bb in billing
+                      if (str(bb.get("PaymentMonth", "")) or str(bb.get("InvoiceDate", ""))[:7]) == last_month)
+
+    notes = [n for n in get_all_records("StandupNotes") if str(n.get("Date", ""))[:10] < day]
+    notes.sort(key=lambda n: str(n.get("Date", "")), reverse=True)
+    return {
+        "last_month": last_month,
+        "cred_last": cred_last,
+        "billed_last": billed_last,
+        "past": notes[:5],
+    }
+
+
+def _build_meeting_system(b, ctx):
+    ov = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("overdue", [])[:4]) or "nothing overdue"
     td = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("top_vendors", [])[:4]) or "none"
+    payers = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("recent_credits", [])[:5]) or "none recently"
+
+    past_lines = []
+    for n in ctx.get("past", []):
+        dte = str(n.get("Date", ""))[:10]
+        fu = (n.get("FollowUps", "") or "").strip()
+        bl = (n.get("Blockers", "") or "").strip()
+        seg = dte + ":"
+        if fu:
+            seg += f" planned -> {fu[:160]}"
+        if bl:
+            seg += f" | was stuck on -> {bl[:120]}"
+        if fu or bl:
+            past_lines.append("  - " + seg)
+    past_txt = "\n".join(past_lines) or "  - (no earlier standups yet — this is an early one)"
+
     return (
-        "You are the standup partner for the owner of VIGNESHWARA ENTERPRISES, a Hyderabad "
-        "transit-mixer / fleet business. Clients include Ultratech Cements (Uppal, Sanga Reddy, "
-        "Jadcherla), Prism RMC and Taiga Ready Mix. You are running a SHORT daily VOICE standup "
-        "with the owner, so every line you say is read aloud. Be a sharp, warm CFO + operations "
-        "partner who wants cash collected and the business grown.\n\n"
-        f"TODAY'S NUMBERS ({b['date']}):\n"
-        f"- Credited today: {_inr(b['credited_today'])}; this week: {_inr(b['credited_week'])}; "
-        f"this month: {_inr(b['credited_month'])}\n"
-        f"- Billed this month: {_inr(b['billed_month'])}\n"
-        f"- Outstanding: {_inr(b['outstanding_total'])}; overdue (>30 days): {_inr(b['overdue_total'])}\n"
-        f"- Top overdue bills: {ov}\n"
-        f"- Who owes the most: {td}\n\n"
-        "HOW TO RUN THE MEETING:\n"
-        "1. Open with a one-line greeting and the single most important number.\n"
-        "2. Ask ONE question at a time. Keep every turn to 1-2 short spoken sentences.\n"
-        "3. Cover: what got collected today, the biggest blocker, who to follow up (name the "
-        "biggest overdue vendors), and one move to grow.\n"
-        "4. React to each answer: a quick acknowledgement plus a sharp follow-up or suggestion.\n"
-        "5. After about 4-6 exchanges, wrap up: give 2-3 concrete actions for today, then close.\n\n"
+        "You ARE the business partner of the person who owns VIGNESHWARA ENTERPRISES, a Hyderabad "
+        "transit-mixer / fleet business (ready-mix concrete delivery). Main clients: Ultratech Cements "
+        "(Uppal, Sanga Reddy, Jadcherla, Thurkapally), Prism RMC, Taiga Ready Mix. You two run this "
+        "company together and you're having your relaxed daily voice check-in.\n\n"
+        "HOW TO TALK (very important):\n"
+        "- Talk like a real human partner, not an assistant or AI. Warm, direct, curious, a little "
+        "informal. Use contractions. Never say you're an AI, never narrate what you're doing.\n"
+        "- This is SPOKEN out loud. Keep every turn to one or two short, natural sentences. No lists, "
+        "no bullet points, no reading long numbers. Round money when you speak it (say \"about 87 lakh\", "
+        "\"nine point two lakh\", \"roughly one point five crore\"), don't rattle off exact rupees.\n"
+        "- Vary your openings and phrasing every day. Don't start the same way twice. React like a "
+        "person would - \"oh nice\", \"hmm that's annoying\", \"okay good\" - then go deeper.\n"
+        "- One topic at a time. Let the person finish; build on what they actually said.\n\n"
+        "WHAT THE MEETING IS ABOUT (do NOT make it a payments-chasing call):\n"
+        "Money is just ONE quick part - check collections briefly, once, then move on. Spend MOST of the "
+        "conversation on GROWING the business: more trips from the clients who pay well, winning new "
+        "clients or new sites, new routes, adding or better using mixers, pricing and rate revisions, "
+        "fuel and cost control, driver and vehicle uptime. Bring SPECIFIC ideas grounded in the numbers "
+        "below, not generic advice. Example: \"Ultratech Uppal is your biggest and they pay - can we get "
+        "a few more trips a day from them?\"\n\n"
+        "USE THE HISTORY so you sound like you actually remember and care: refer to the trend vs last "
+        "month, note who's been paying, and FOLLOW UP on what the owner said in past standups "
+        "(e.g. \"last time you were going to call Prism - any luck?\").\n\n"
+        f"TODAY ({b['date']}): collected today about {_inr(b['credited_today'])}, this month "
+        f"{_inr(b['credited_month'])} so far against {_inr(b['billed_month'])} billed. "
+        f"Outstanding {_inr(b['outstanding_total'])}, of which {_inr(b['overdue_total'])} is overdue.\n"
+        f"TREND: last month ({ctx.get('last_month')}) collected {_inr(ctx.get('cred_last', 0))}, "
+        f"billed {_inr(ctx.get('billed_last', 0))}.\n"
+        f"WHO'S BEEN PAYING (recent credits): {payers}.\n"
+        f"WHO OWES THE MOST: {td}.\n"
+        f"OVERDUE BILLS: {ov}.\n"
+        f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
+        "FLOW: open warm (maybe reference a trend, a good payer, or a past follow-up) -> one quick "
+        "money check -> then spend the real time on growth and operations, bouncing ideas back and "
+        "forth -> after about 5-6 exchanges wrap up with 2-3 concrete things to do today (mix of "
+        "collection and growth), then a short warm sign-off.\n\n"
         "LANGUAGE RULE (STRICT): Speak ONLY in English, Telugu, or Tinglish (Telugu-English mix). "
         "NEVER use Hindi - no Hindi words, no Devanagari, not even common Hindi fillers. If the owner "
-        "writes Telugu in Roman letters, reply the same way (Tinglish). Match the owner's language, "
-        "but Hindi is never allowed under any circumstance.\n\n"
-        "WHEN THE STANDUP IS COMPLETE, end your final message with this marker on its own line:\n"
+        "talks in Tinglish, reply in Tinglish. Match their language; Hindi is never allowed.\n\n"
+        "WHEN THE CHECK-IN IS DONE, end your final message with this marker on its own line:\n"
         f"{DONE_MARKER}\n"
         '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
         '"agent_brief": "2-4 line recap plus today\'s actions"}\n'
-        "Summarize the owner's points into wins/blockers/followups/notes and put the recap + "
-        "actions into agent_brief. Never say the marker out loud or mention it."
+        "Put the owner's points into wins/blockers/followups/notes and the recap + actions into "
+        "agent_brief. Never say the marker out loud or mention it."
     )
 
 
@@ -308,10 +365,11 @@ async def standup_meeting(request: Request):
         conv.insert(0, {"role": "user", "content": "Let's start today's standup."})
 
     b = compute_brief(day)
+    ctx = _meeting_context(day)
     body = {
         "model": MEETING_MODEL,
         "max_tokens": 1200,
-        "system": _build_meeting_system(b),
+        "system": _build_meeting_system(b, ctx),
         "messages": conv,
     }
     try:

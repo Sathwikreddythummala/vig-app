@@ -294,39 +294,85 @@ async function turn(){
     speak(reply, () => { if (meetActive) listen(); });
 }
 
+let meetVoice = null;
+function pickVoice(){
+    if (!TTS) return null;
+    const vs = window.speechSynthesis.getVoices() || [];
+    // prefer a natural Indian/English voice; avoid robotic default where possible
+    return vs.find(v=>/en.?IN/i.test(v.lang) && /google/i.test(v.name))
+        || vs.find(v=>/en.?IN/i.test(v.lang))
+        || vs.find(v=>/google.*(uk|british|english)/i.test(v.name))
+        || vs.find(v=>/en.?GB/i.test(v.lang))
+        || vs.find(v=>/natural|neural|aria|jenny|libby/i.test(v.name))
+        || vs.find(v=>/^en/i.test(v.lang)) || null;
+}
+if (TTS){ try { window.speechSynthesis.onvoiceschanged = () => { meetVoice = pickVoice(); }; } catch(e){} }
+
 function speak(text, after){
     if (!TTS || !text){ if (after) after(); return; }
     window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g,''));
-    u.lang = 'en-IN'; u.rate = 1.02; u.pitch = 1.0;
-    meetStatus('<span class="text-info">🔊 speaking…</span>');
-    u.onend = () => { if (after) after(); };
-    u.onerror = () => { if (after) after(); };
-    window.speechSynthesis.speak(u);
+    if (!meetVoice) meetVoice = pickVoice();
+    const clean = text.replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
+    // split into sentences so long replies don't stall (Chrome bug) and sound natural
+    const parts = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+    meetStatus('<span class="text-info">🔊 speaking… (tap Stop to interrupt)</span>');
+    let i = 0, done = false;
+    const finish = () => { if (done) return; done = true; if (after) after(); };
+    const next = () => {
+        if (!meetActive && after === null) return;
+        if (i >= parts.length){ finish(); return; }
+        const u = new SpeechSynthesisUtterance(parts[i++].trim());
+        if (meetVoice) u.voice = meetVoice;
+        u.lang = (meetVoice && meetVoice.lang) || 'en-IN';
+        u.rate = 0.96; u.pitch = 1.0;
+        u.onend = next;
+        u.onerror = next;
+        window.speechSynthesis.speak(u);
+    };
+    // watchdog in case onend never fires
+    const words = clean.split(' ').length;
+    setTimeout(() => { if (!done){ finish(); } }, Math.max(4000, words * 450));
+    next();
 }
 
 function listen(){
     if (!meetActive) return;
     if (!SR){
-        meetStatus('🎤 Voice input not available in this browser — type your answer below.');
+        meetStatus('🎤 Voice input not available in this browser — type your answer below and press Enter.');
         document.getElementById('meetInput').focus();
         return;
     }
     recog = new SR();
-    recog.lang = 'en-IN'; recog.interimResults = false; recog.maxAlternatives = 1; recog.continuous = false;
-    meetStatus('<span class="text-success">🎤 listening… speak now</span>');
-    let got = false;
-    recog.onresult = (ev) => {
-        got = true;
-        const said = ev.results[0][0].transcript.trim();
+    recog.lang = 'en-IN'; recog.interimResults = true; recog.maxAlternatives = 1; recog.continuous = true;
+    let finalText = '', submitted = false, silence = null;
+    const SILENCE_MS = 3200;   // wait this long after you stop talking before replying
+    meetStatus('<span class="text-success">🎤 listening… take your time, I\'ll wait</span>');
+    const submit = () => {
+        if (submitted || !meetActive) return;
+        submitted = true;
+        if (silence) clearTimeout(silence);
+        try { recog.stop(); } catch(e){}
+        const said = finalText.trim();
         if (said){ meetMsgs.push({ role:'user', content: said }); meetBubble('user', said); turn(); }
+        else { meetStatus('Didn\'t catch that — tap <i class="bi bi-mic"></i> or type your answer.'); }
+    };
+    recog.onresult = (ev) => {
+        let interim = '';
+        for (let k = ev.resultIndex; k < ev.results.length; k++){
+            const r = ev.results[k];
+            if (r.isFinal) finalText += r[0].transcript + ' ';
+            else interim += r[0].transcript;
+        }
+        const shown = (finalText + interim).trim();
+        meetStatus('<span class="text-success">🎤 ' + esc(shown || 'listening…') + '</span>');
+        if (silence) clearTimeout(silence);
+        silence = setTimeout(submit, SILENCE_MS);   // only reply after you've paused
     };
     recog.onerror = (ev) => {
-        if (ev.error === 'no-speech' || ev.error === 'aborted') { meetStatus('Didn\'t catch that — tap the mic or type your answer.'); }
-        else { meetStatus('Mic error (' + esc(ev.error) + ') — type your answer below.'); }
-        document.getElementById('meetInput').focus();
+        if (ev.error === 'no-speech'){ meetStatus('Still here — tap <i class="bi bi-mic"></i> when ready, or type.'); }
+        else if (ev.error !== 'aborted'){ meetStatus('Mic issue (' + esc(ev.error) + ') — type your answer below.'); document.getElementById('meetInput').focus(); }
     };
-    recog.onend = () => { if (meetActive && !got) meetStatus('Tap the <i class="bi bi-mic"></i> to speak, or type your answer.'); };
+    recog.onend = () => { if (meetActive && !submitted && finalText.trim()) submit(); };
     try { recog.start(); } catch(e){ meetStatus('Could not start mic — type your answer below.'); }
 }
 
