@@ -9,6 +9,7 @@ The financial numbers come straight from the app's own data:
   - "credited" = Receivables.Amount by ReceiveDate (money actually received),
   - "outstanding" = Billing.BalanceAmount on bills not fully paid.
 """
+import os
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import JSONResponse
 from datetime import datetime, timedelta
@@ -23,6 +24,10 @@ from utils.templates import templates
 
 IST = ZoneInfo("Asia/Kolkata")
 router = APIRouter(tags=["standup"])
+
+# Secret shared with the daily standup agent so it can read the brief and write
+# its note WITHOUT a Google login. Set STANDUP_AGENT_KEY in the Render env.
+AGENT_KEY = os.getenv("STANDUP_AGENT_KEY", "")
 
 
 def _user(request: Request):
@@ -213,3 +218,53 @@ async def standup_save(
         action = "Created"
     add_audit_log(action, "Standup", vals["StandupID"], f"Standup for {day}", user.get("email", ""))
     return {"ok": True, "id": vals["StandupID"], "action": action}
+
+
+# ----------------------------------------------------------------------------
+# Agent channel: key-protected, no Google login. Used by the daily standup agent
+# to read the money brief and write its generated brief/action-list back.
+# ----------------------------------------------------------------------------
+def _agent_ok(key: str) -> bool:
+    return bool(AGENT_KEY) and key == AGENT_KEY
+
+
+@router.get("/api/standup/agent-brief")
+async def agent_brief(key: str = "", date: str = ""):
+    if not _agent_ok(key):
+        return JSONResponse({"error": "forbidden"}, 403)
+    return compute_brief(date)
+
+
+@router.post("/api/standup/agent-save")
+async def agent_save(key: str = Form(""), date: str = Form(""), agent_brief: str = Form("")):
+    if not _agent_ok(key):
+        return JSONResponse({"error": "forbidden"}, 403)
+    day = date or datetime.now(IST).strftime("%Y-%m-%d")
+    brief = compute_brief(day)
+    existing = None
+    for n in get_all_records("StandupNotes"):
+        if str(n.get("Date", ""))[:10] == day:
+            existing = n
+            break
+    vals = {
+        "Date": day,
+        "CreditedToday": brief["credited_today"],
+        "CreditedMonth": brief["credited_month"],
+        "OutstandingTotal": brief["outstanding_total"],
+        "Wins": existing.get("Wins", "") if existing else "",
+        "Blockers": existing.get("Blockers", "") if existing else "",
+        "FollowUps": existing.get("FollowUps", "") if existing else "",
+        "Notes": existing.get("Notes", "") if existing else "",
+        "AgentBrief": agent_brief,
+        "CreatedBy": existing.get("CreatedBy", "agent") if existing else "agent",
+        "UpdatedDate": now_str(),
+    }
+    if existing:
+        vals["StandupID"] = existing.get("StandupID")
+        vals["CreatedDate"] = existing.get("CreatedDate", now_str())
+        update_row("StandupNotes", vals["StandupID"], build_row("StandupNotes", vals))
+    else:
+        vals["StandupID"] = gen_id("STND")
+        vals["CreatedDate"] = now_str()
+        append_row("StandupNotes", build_row("StandupNotes", vals))
+    return {"ok": True, "id": vals["StandupID"], "date": day}
