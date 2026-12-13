@@ -234,6 +234,18 @@ def _meeting_context(day):
 
 
 def _build_meeting_system(b, ctx):
+    now = datetime.now(IST)
+    hh = now.hour
+    if hh < 12:
+        part = "morning"
+    elif hh < 17:
+        part = "afternoon"
+    elif hh < 21:
+        part = "evening"
+    else:
+        part = "night"
+    time_str = now.strftime("%I:%M %p").lstrip("0")
+
     ov = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("overdue", [])[:4]) or "nothing overdue"
     td = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("top_vendors", [])[:4]) or "none"
     payers = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("recent_credits", [])[:5]) or "none recently"
@@ -265,6 +277,9 @@ def _build_meeting_system(b, ctx):
         "\"nine point two lakh\", \"roughly one point five crore\"), don't rattle off exact rupees.\n"
         "- Vary your openings and phrasing every day. Don't start the same way twice. React like a "
         "person would - \"oh nice\", \"hmm that's annoying\", \"okay good\" - then go deeper.\n"
+        f"- GREET BY THE CLOCK: right now it's {part}, around {time_str} IST, because the owner joins "
+        f"whenever they want - not only mornings. So open with the right greeting for the time "
+        f"(good {part}, or a natural hello), and NEVER assume it's morning.\n"
         "- One topic at a time. Let the person finish; build on what they actually said.\n\n"
         "WHAT THE MEETING IS ABOUT (do NOT make it a payments-chasing call):\n"
         "Money is just ONE quick part - check collections briefly, once, then move on. Spend MOST of the "
