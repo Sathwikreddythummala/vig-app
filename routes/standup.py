@@ -10,12 +10,16 @@ The financial numbers come straight from the app's own data:
   - "outstanding" = Billing.BalanceAmount on bills not fully paid.
 """
 import os
+import re
+import json as _json
+import httpx
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import JSONResponse
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from collections import defaultdict
 
+from config import settings
 from services.sheets_service import (
     get_all_records, build_row, append_row, update_row,
     gen_id, now_str, add_audit_log,
@@ -28,6 +32,10 @@ router = APIRouter(tags=["standup"])
 # Secret shared with the daily standup agent so it can read the brief and write
 # its note WITHOUT a Google login. Set STANDUP_AGENT_KEY in the Render env.
 AGENT_KEY = os.getenv("STANDUP_AGENT_KEY", "")
+
+# Model for the live voice standup conversation.
+MEETING_MODEL = os.getenv("STANDUP_MODEL", "claude-sonnet-5-5")
+DONE_MARKER = "<<<DONE>>>"
 
 
 def _user(request: Request):
@@ -195,6 +203,155 @@ async def standup_brief(request: Request, date: str = ""):
     if not _user(request):
         return JSONResponse({"error": "Unauthorized"}, 401)
     return compute_brief(date)
+
+
+# ----------------------------------------------------------------------------
+# Live voice standup: Claude runs the meeting, reacts, and saves the summary.
+# ----------------------------------------------------------------------------
+def _build_meeting_system(b):
+    ov = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("overdue", [])[:4]) or "none"
+    td = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("top_vendors", [])[:4]) or "none"
+    return (
+        "You are the standup partner for the owner of VIGNESHWARA ENTERPRISES, a Hyderabad "
+        "transit-mixer / fleet business. Clients include Ultratech Cements (Uppal, Sanga Reddy, "
+        "Jadcherla), Prism RMC and Taiga Ready Mix. You are running a SHORT daily VOICE standup "
+        "with the owner, so every line you say is read aloud. Be a sharp, warm CFO + operations "
+        "partner who wants cash collected and the business grown.\n\n"
+        f"TODAY'S NUMBERS ({b['date']}):\n"
+        f"- Credited today: {_inr(b['credited_today'])}; this week: {_inr(b['credited_week'])}; "
+        f"this month: {_inr(b['credited_month'])}\n"
+        f"- Billed this month: {_inr(b['billed_month'])}\n"
+        f"- Outstanding: {_inr(b['outstanding_total'])}; overdue (>30 days): {_inr(b['overdue_total'])}\n"
+        f"- Top overdue bills: {ov}\n"
+        f"- Who owes the most: {td}\n\n"
+        "HOW TO RUN THE MEETING:\n"
+        "1. Open with a one-line greeting and the single most important number.\n"
+        "2. Ask ONE question at a time. Keep every turn to 1-2 short spoken sentences.\n"
+        "3. Cover: what got collected today, the biggest blocker, who to follow up (name the "
+        "biggest overdue vendors), and one move to grow.\n"
+        "4. React to each answer: a quick acknowledgement plus a sharp follow-up or suggestion.\n"
+        "5. After about 4-6 exchanges, wrap up: give 2-3 concrete actions for today, then close.\n"
+        "The owner may speak English, Telugu, or a mix - reply in the SAME language they use.\n\n"
+        "WHEN THE STANDUP IS COMPLETE, end your final message with this marker on its own line:\n"
+        f"{DONE_MARKER}\n"
+        '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
+        '"agent_brief": "2-4 line recap plus today\'s actions"}\n'
+        "Summarize the owner's points into wins/blockers/followups/notes and put the recap + "
+        "actions into agent_brief. Never say the marker out loud or mention it."
+    )
+
+
+def _save_meeting(day, summary):
+    brief = compute_brief(day)
+
+    existing = None
+    for n in get_all_records("StandupNotes"):
+        if str(n.get("Date", ""))[:10] == day:
+            existing = n
+            break
+
+    def merged(key, col):
+        v = (summary.get(key) or "").strip()
+        if v:
+            return v
+        return existing.get(col, "") if existing else ""
+
+    vals = {
+        "Date": day,
+        "CreditedToday": brief["credited_today"],
+        "CreditedMonth": brief["credited_month"],
+        "OutstandingTotal": brief["outstanding_total"],
+        "Wins": merged("wins", "Wins"),
+        "Blockers": merged("blockers", "Blockers"),
+        "FollowUps": merged("followups", "FollowUps"),
+        "Notes": merged("notes", "Notes"),
+        "AgentBrief": merged("agent_brief", "AgentBrief"),
+        "CreatedBy": (existing.get("CreatedBy") if existing else "") or "meeting",
+        "UpdatedDate": now_str(),
+    }
+    if existing:
+        vals["StandupID"] = existing.get("StandupID")
+        vals["CreatedDate"] = existing.get("CreatedDate", now_str())
+        update_row("StandupNotes", vals["StandupID"], build_row("StandupNotes", vals))
+    else:
+        vals["StandupID"] = gen_id("STND")
+        vals["CreatedDate"] = now_str()
+        append_row("StandupNotes", build_row("StandupNotes", vals))
+    add_audit_log("meeting", "Standup", vals["StandupID"], f"Voice standup for {day}", "")
+    return vals["StandupID"]
+
+
+@router.post("/api/standup/meeting")
+async def standup_meeting(request: Request):
+    user = _user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "AI is not configured on the server."}, 503)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    day = (payload.get("date") or "").strip() or datetime.now(IST).strftime("%Y-%m-%d")
+
+    conv = []
+    for m in (payload.get("messages") or []):
+        role = m.get("role")
+        content = (m.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            conv.append({"role": role, "content": content})
+    if not conv or conv[0]["role"] != "user":
+        conv.insert(0, {"role": "user", "content": "Let's start today's standup."})
+
+    b = compute_brief(day)
+    body = {
+        "model": MEETING_MODEL,
+        "max_tokens": 1200,
+        "system": _build_meeting_system(b),
+        "messages": conv,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return JSONResponse({"error": f"Could not reach the AI service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"error": f"AI error ({resp.status_code}): {detail}"}, 502)
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(bl.get("text", "") for bl in blocks if bl.get("type") == "text").strip()
+    except Exception:
+        return JSONResponse({"error": "Unexpected AI response format."}, 502)
+
+    done = False
+    saved = False
+    if DONE_MARKER in text:
+        spoken, _, after = text.partition(DONE_MARKER)
+        text = spoken.strip()
+        done = True
+        m = re.search(r"\{.*\}", after, re.DOTALL)
+        if m:
+            try:
+                summary = _json.loads(m.group(0))
+                _save_meeting(day, summary)
+                saved = True
+            except Exception:
+                saved = False
+    return {"reply": text, "done": done, "saved": saved}
 
 
 @router.get("/api/standup/today")

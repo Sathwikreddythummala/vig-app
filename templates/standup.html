@@ -44,6 +44,25 @@
     </div>
 </div>
 
+<!-- Voice standup meeting -->
+<div class="glass-card mb-3 animate-in" style="animation-delay:0.22s">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h5 class="fw-bold mb-0"><i class="bi bi-mic-fill text-warning me-1"></i> Standup Meeting</h5>
+        <div class="d-flex gap-2">
+            <button class="btn btn-warning btn-sm" id="btnStart" onclick="startMeeting()"><i class="bi bi-play-fill"></i> Start meeting</button>
+            <button class="btn btn-outline-danger btn-sm" id="btnStop" onclick="stopMeeting()" style="display:none"><i class="bi bi-stop-fill"></i> Stop</button>
+            <button class="btn btn-outline-light btn-sm" id="btnWrap" onclick="wrapMeeting()" style="display:none">Finish &amp; save</button>
+        </div>
+    </div>
+    <div id="meetStatus" class="small text-muted mb-2">Tap <b>Start meeting</b> and it will talk you through today's standup — it speaks, you answer out loud. (Voice works best in Chrome / Edge; allow the microphone when asked. You can also type.)</div>
+    <div id="meetTranscript" class="mb-2" style="max-height:320px;overflow-y:auto;display:none"></div>
+    <div id="meetTypeRow" class="input-group" style="display:none">
+        <input type="text" class="form-control glass-input" id="meetInput" placeholder="Type your answer and press Enter…">
+        <button class="btn btn-warning" onclick="sendTyped()">Send</button>
+        <button class="btn btn-outline-warning" id="btnSpeak" onclick="listen()" title="Speak your answer"><i class="bi bi-mic"></i></button>
+    </div>
+</div>
+
 <div class="row g-3">
     <!-- Left: the standup form -->
     <div class="col-lg-7">
@@ -196,6 +215,133 @@ async function loadHistory(){
         + '</tbody></table></div>'
     ) : '<span class="text-muted">No standups saved yet.</span>';
 }
+
+// ---------------- Voice standup meeting ----------------
+let meetMsgs = [];
+let meetActive = false;
+let recog = null;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const TTS = ('speechSynthesis' in window);
+
+function meetStatus(html){ document.getElementById('meetStatus').innerHTML = html; }
+function meetBubble(role, text){
+    const t = document.getElementById('meetTranscript');
+    const me = role === 'user';
+    const row = document.createElement('div');
+    row.style.cssText = 'margin:6px 0;display:flex;' + (me ? 'justify-content:flex-end' : 'justify-content:flex-start');
+    const bub = document.createElement('div');
+    bub.style.cssText = 'max-width:82%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.35;' +
+        (me ? 'background:#ffc107;color:#000' : 'background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18)');
+    bub.textContent = text;
+    row.appendChild(bub); t.appendChild(row); t.scrollTop = t.scrollHeight;
+}
+
+function startMeeting(){
+    meetMsgs = []; meetActive = true;
+    const t = document.getElementById('meetTranscript');
+    t.innerHTML = ''; t.style.display = 'block';
+    document.getElementById('btnStart').style.display = 'none';
+    document.getElementById('btnStop').style.display = '';
+    document.getElementById('btnWrap').style.display = '';
+    document.getElementById('meetTypeRow').style.display = 'flex';
+    turn();
+}
+
+function stopMeeting(){
+    meetActive = false;
+    try { if (recog) recog.abort(); } catch(e){}
+    if (TTS) window.speechSynthesis.cancel();
+    document.getElementById('btnStart').style.display = '';
+    document.getElementById('btnStart').innerHTML = '<i class="bi bi-play-fill"></i> Start again';
+    document.getElementById('btnStop').style.display = 'none';
+    document.getElementById('btnWrap').style.display = 'none';
+    meetStatus('Meeting stopped.');
+}
+
+function wrapMeeting(){
+    if (!meetActive) return;
+    meetMsgs.push({ role:'user', content:"That's all for today — please wrap up and save the standup." });
+    meetBubble('user', "That's all for today — wrap up & save.");
+    turn();
+}
+
+async function turn(){
+    meetStatus('<span class="text-warning">● thinking…</span>');
+    try { if (recog) recog.abort(); } catch(e){}
+    let j;
+    try {
+        const r = await fetch('/api/standup/meeting', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({ date: getDate(), messages: meetMsgs })
+        });
+        j = await r.json();
+    } catch(e){ meetStatus('Network error — try again.'); return; }
+    if (j.error){ meetStatus('Error: ' + esc(j.error)); return; }
+    const reply = j.reply || '';
+    if (reply){ meetMsgs.push({ role:'assistant', content: reply }); meetBubble('assistant', reply); }
+    if (j.done){
+        meetActive = false;
+        document.getElementById('btnStop').style.display = 'none';
+        document.getElementById('btnWrap').style.display = 'none';
+        document.getElementById('btnStart').style.display = '';
+        document.getElementById('btnStart').innerHTML = '<i class="bi bi-arrow-repeat"></i> New meeting';
+        speak(reply, () => {
+            meetStatus(j.saved ? '✓ Standup saved to today\'s log.' : 'Meeting ended.');
+            loadToday(); loadHistory();
+        });
+        return;
+    }
+    speak(reply, () => { if (meetActive) listen(); });
+}
+
+function speak(text, after){
+    if (!TTS || !text){ if (after) after(); return; }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g,''));
+    u.lang = 'en-IN'; u.rate = 1.02; u.pitch = 1.0;
+    meetStatus('<span class="text-info">🔊 speaking…</span>');
+    u.onend = () => { if (after) after(); };
+    u.onerror = () => { if (after) after(); };
+    window.speechSynthesis.speak(u);
+}
+
+function listen(){
+    if (!meetActive) return;
+    if (!SR){
+        meetStatus('🎤 Voice input not available in this browser — type your answer below.');
+        document.getElementById('meetInput').focus();
+        return;
+    }
+    recog = new SR();
+    recog.lang = 'en-IN'; recog.interimResults = false; recog.maxAlternatives = 1; recog.continuous = false;
+    meetStatus('<span class="text-success">🎤 listening… speak now</span>');
+    let got = false;
+    recog.onresult = (ev) => {
+        got = true;
+        const said = ev.results[0][0].transcript.trim();
+        if (said){ meetMsgs.push({ role:'user', content: said }); meetBubble('user', said); turn(); }
+    };
+    recog.onerror = (ev) => {
+        if (ev.error === 'no-speech' || ev.error === 'aborted') { meetStatus('Didn\'t catch that — tap the mic or type your answer.'); }
+        else { meetStatus('Mic error (' + esc(ev.error) + ') — type your answer below.'); }
+        document.getElementById('meetInput').focus();
+    };
+    recog.onend = () => { if (meetActive && !got) meetStatus('Tap the <i class="bi bi-mic"></i> to speak, or type your answer.'); };
+    try { recog.start(); } catch(e){ meetStatus('Could not start mic — type your answer below.'); }
+}
+
+function sendTyped(){
+    const el = document.getElementById('meetInput');
+    const v = (el.value||'').trim();
+    if (!v || !meetActive) return;
+    el.value = '';
+    meetMsgs.push({ role:'user', content: v }); meetBubble('user', v);
+    turn();
+}
+document.addEventListener('DOMContentLoaded', function(){
+    const mi = document.getElementById('meetInput');
+    if (mi) mi.addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); sendTyped(); } });
+});
 
 function loadAll(){ loadBrief(); loadToday(); }
 
