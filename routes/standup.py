@@ -41,6 +41,18 @@ def _f(v):
         return 0.0
 
 
+def _inr(n):
+    """Indian-style grouping, e.g. 8694488 -> ₹86,94,488."""
+    import re
+    n = int(round(_f(n)))
+    s = str(abs(n))
+    if len(s) > 3:
+        last3, rest = s[-3:], s[:-3]
+        rest = re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", rest)
+        s = rest + "," + last3
+    return ("-" if n < 0 else "") + "₹" + s
+
+
 @router.get("/standup")
 async def standup_page(request: Request):
     user = _user(request)
@@ -127,6 +139,34 @@ def compute_brief(target_date: str = ""):
     billed_month = sum(_f(b.get("TotalAmount")) for b in billing
                        if (str(b.get("PaymentMonth", "")) or str(b.get("InvoiceDate", ""))[:7]) == month_s)
 
+    # ---- Data-driven standup questions (so the page ASKS, not just a form) ----
+    top_overdue_names = ", ".join(x["vendor"] for x in overdue[:2] if x.get("vendor")) \
+        or ", ".join(x["vendor"] for x in top_vendors[:2] if x.get("vendor"))
+
+    if credited_today > 0:
+        q_wins = f"{_inr(credited_today)} credited today — what came in, and is anything still to be recorded?"
+    else:
+        q_wins = "No payment is recorded as credited today yet — did any money come in that we should log?"
+
+    if overdue_total > 0 and top_overdue_names:
+        q_followups = f"{_inr(overdue_total)} is overdue. Did you follow up the biggest — {top_overdue_names}? What did they say?"
+    elif top_overdue_names:
+        q_followups = f"Who are you chasing for payment today — e.g. {top_overdue_names}?"
+    else:
+        q_followups = "Who should you invoice or follow up today to keep cash coming in?"
+
+    q_blockers = "What's the single biggest blocker right now — a stuck payment, a breakdown, a driver issue, or a pending approval?"
+    q_notes = "One move to grow this week — add a trip, push a client, or cut a cost? Anything else to note?"
+
+    greeting = (
+        f"Good day. Here's where the business stands on {today_s}. "
+        f"This month: {_inr(credited_month)} collected against {_inr(billed_month)} billed; "
+        f"{_inr(outstanding_total)} still outstanding ({_inr(overdue_total)} overdue). "
+        f"Let's run your standup — answer below."
+    )
+
+    questions = [q_wins, q_followups, q_blockers, q_notes]
+
     return {
         "date": today_s,
         "month": month_s,
@@ -139,6 +179,14 @@ def compute_brief(target_date: str = ""):
         "overdue": overdue[:15],
         "top_vendors": top_vendors[:8],
         "recent_credits": recent_credits[:15],
+        "greeting": greeting,
+        "questions": questions,
+        "field_questions": {
+            "wins": q_wins,
+            "followups": q_followups,
+            "blockers": q_blockers,
+            "notes": q_notes,
+        },
     }
 
 

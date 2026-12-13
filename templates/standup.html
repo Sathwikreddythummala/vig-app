@@ -50,23 +50,25 @@
         <div class="glass-card animate-in">
             <h5 class="fw-bold mb-3"><i class="bi bi-clipboard-check text-warning me-1"></i> Today's Standup</h5>
 
+            <div id="greetingBox" class="alert alert-warning border mb-3" style="font-size:0.92rem"></div>
+
             <div id="agentBriefBox" class="alert alert-light border mb-3" style="display:none;white-space:pre-wrap;font-size:0.9rem"></div>
 
             <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-trophy text-success me-1"></i>Wins / collected today</label>
-                <textarea class="form-control glass-input" id="fWins" rows="2" placeholder="What came in, approvals received, work closed..."></textarea>
+                <label class="form-label fw-semibold"><i class="bi bi-trophy text-success me-1"></i><span id="qWins">Wins / collected today</span></label>
+                <textarea class="form-control glass-input" id="fWins" rows="2" placeholder="Type your answer..."></textarea>
             </div>
             <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-cone-striped text-danger me-1"></i>Blockers</label>
-                <textarea class="form-control glass-input" id="fBlockers" rows="2" placeholder="Payments stuck, breakdowns, disputes, approvals pending..."></textarea>
+                <label class="form-label fw-semibold"><i class="bi bi-telephone text-primary me-1"></i><span id="qFollow">Follow-ups (who to chase)</span></label>
+                <textarea class="form-control glass-input" id="fFollow" rows="2" placeholder="Type your answer..."></textarea>
             </div>
             <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-telephone text-primary me-1"></i>Follow-ups (who to chase)</label>
-                <textarea class="form-control glass-input" id="fFollow" rows="2" placeholder="Call Ultratech Uppal accounts, remind driver X..."></textarea>
+                <label class="form-label fw-semibold"><i class="bi bi-cone-striped text-danger me-1"></i><span id="qBlockers">Blockers</span></label>
+                <textarea class="form-control glass-input" id="fBlockers" rows="2" placeholder="Type your answer..."></textarea>
             </div>
             <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-journal-text me-1"></i>Notes</label>
-                <textarea class="form-control glass-input" id="fNotes" rows="2" placeholder="Anything else worth recording..."></textarea>
+                <label class="form-label fw-semibold"><i class="bi bi-journal-text me-1"></i><span id="qNotes">Notes</span></label>
+                <textarea class="form-control glass-input" id="fNotes" rows="2" placeholder="Type your answer..."></textarea>
             </div>
             <div class="d-flex align-items-center gap-2">
                 <button class="btn btn-warning" onclick="saveStandup()"><i class="bi bi-save me-1"></i>Save standup</button>
@@ -124,6 +126,13 @@ async function loadBrief(){
     document.getElementById('sOutstanding').textContent = inr(b.outstanding_total);
     document.getElementById('sOverdue').textContent = inr(b.overdue_total);
     document.getElementById('dayLabel').textContent = new Date(d+'T00:00:00').toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+
+    if (b.greeting){ document.getElementById('greetingBox').textContent = b.greeting; }
+    const fq = b.field_questions || {};
+    if (fq.wins)      document.getElementById('qWins').textContent = fq.wins;
+    if (fq.followups) document.getElementById('qFollow').textContent = fq.followups;
+    if (fq.blockers)  document.getElementById('qBlockers').textContent = fq.blockers;
+    if (fq.notes)     document.getElementById('qNotes').textContent = fq.notes;
 
     const ov = b.overdue || [];
     document.getElementById('overdueList').innerHTML = ov.length ? ov.map(x =>
