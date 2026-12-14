@@ -106,8 +106,13 @@
         .cam-shutter{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.55);box-shadow:0 0 0 2px #fff inset}
         .cam-shutter:active{transform:scale(.93)}
         .cam-shutter:disabled{opacity:.5}
+        .cam-native-body{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:0 26px;text-align:center}
+        .cam-native-icon{font-size:4.6rem;color:rgba(255,255,255,.85);line-height:1}
+        .cam-take{max-width:330px;width:100%;font-size:1.15rem;padding:16px;font-weight:700}
+        .cam-take:disabled{opacity:.5}
         .cam-close,.cam-retake{width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.4);font-size:1.15rem;display:flex;align-items:center;justify-content:center}
         .cam-busy{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.72);color:#fff;font-weight:600}
+        .cam-busy[hidden],.cam-retake[hidden]{display:none}
         @media(min-width:768px){.stat-row{grid-template-columns:repeat(4,1fr)}}
         /* Phones: prevent iOS zoom-on-focus (needs >=16px inputs) and grow tap targets */
         @media(max-width:767px){
@@ -152,7 +157,7 @@
             <div class="scan-card mb-0">
                 <div class="scan-prompt" id="scanPrompt">
                     <div class="sp-step">Scan</div>
-                    <div class="sp-line sp-en">📷 Open the camera and take 2 photos: 1) receipt / challan, 2) vehicle reading</div>
+                    <div class="sp-line sp-en">📷 Take 2 photos with your phone camera: 1) receipt / challan, 2) vehicle reading</div>
                     <div class="sp-line sp-te">📷 కెమెరా తెరిచి 2 ఫోటోలు తీయండి: 1) రసీదు / ఛలాన్, 2) బండి రీడింగ్</div>
                     <div class="sp-line sp-hi">📷 कैमरा खोलें और 2 फोटो लें: 1) रसीद / चालान, 2) गाड़ी रीडिंग</div>
                 </div>
@@ -161,9 +166,9 @@
                 </button>
             </div>
         </div>
-        <!-- Live camera: opens once, captures 2 photos in a row, then processes -->
+        <!-- Native camera: opens the phone's own camera app for each photo (full quality), then processes -->
+        <input type="file" accept="image/*" capture="environment" id="camInput" style="display:none">
         <div class="cam-overlay" id="camOverlay" hidden>
-            <video id="camVideo" autoplay playsinline muted></video>
             <div class="cam-top">
                 <div class="cam-step" id="camStep">Photo 1 of 2</div>
                 <div class="cam-prompt">
@@ -172,6 +177,12 @@
                     <div id="camHi">📄 रसीद / चालान की फोटो</div>
                 </div>
             </div>
+            <div class="cam-native-body">
+                <div class="cam-native-icon"><i class="bi bi-camera-fill"></i></div>
+                <button type="button" class="btn btn-scan cam-take" id="camShutter" onclick="takeNativePhoto()">
+                    <i class="bi bi-camera-fill"></i> <span id="camTakeText">Take Photo</span>
+                </button>
+            </div>
             <div class="cam-thumbs" id="camThumbs"></div>
             <div class="cam-busy" id="camBusy" hidden>
                 <div class="spinner-border text-light"></div>
@@ -179,7 +190,6 @@
             </div>
             <div class="cam-controls">
                 <button type="button" class="cam-close" id="camClose" onclick="closeCamera()"><i class="bi bi-x-lg"></i></button>
-                <button type="button" class="cam-shutter" id="camShutter" onclick="captureShot()" aria-label="Capture"></button>
                 <button type="button" class="cam-retake" id="camRetake" onclick="retakeLast()" hidden><i class="bi bi-arrow-counterclockwise"></i></button>
             </div>
         </div>
@@ -312,7 +322,6 @@
 
     // ---- Live camera: open once, capture challan + reading, then process.
     //      On a blurry/unreadable result we re-ask ONLY the photo that failed (named clearly). ----
-    var camStream = null;
     var camShots = [null, null];   // [0]=receipt/challan, [1]=vehicle meter reading
     var camQueue = [0, 1];         // slots still to capture, in order
     var camActive = 0;             // slot currently being captured
@@ -331,6 +340,7 @@
     function camRenderPrompt() {
         var src = camRetry ? CAM_RETAKE[camActive] : CAM_PROMPTS[camActive];
         document.getElementById('camStep').textContent = camRetry ? 'Retake' : CAM_PROMPTS[camActive].step;
+        document.getElementById('camTakeText').textContent = camRetry ? 'Retake Photo' : ('Take Photo ' + (camActive + 1));
         document.getElementById('camEn').textContent = src.en;
         document.getElementById('camTe').textContent = src.te;
         document.getElementById('camHi').textContent = src.hi;
@@ -346,58 +356,55 @@
             tc.appendChild(el);
         });
     }
-    async function openCamera() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            showToast('This phone/browser can’t open the camera here', 'danger'); return;
-        }
+    function openCamera() {
         camShots = [null, null]; camQueue = [0, 1]; camActive = 0; camRetry = false;
-        var video = document.getElementById('camVideo');
-        try {
-            camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-        } catch (e) {
-            showToast('Camera blocked — please allow camera access', 'danger'); return;
-        }
-        video.srcObject = camStream;
-        try { await video.play(); } catch (e) {}
-        maybeEnableTorch(camStream);   // flash ON only at night
         document.getElementById('camBusy').hidden = true;
         document.getElementById('camShutter').disabled = false;
         document.getElementById('camOverlay').hidden = false;
         camRenderPrompt();
     }
-    // ---- Night-only flash: keep the torch ON while the camera is open, but STRICTLY
-    //      only during night hours (6 PM–6 AM). Does nothing by day or if the phone's
-    //      camera has no controllable flash. ----
-    var NIGHT_START_HOUR = 18, NIGHT_END_HOUR = 6;   // 18:00–05:59 counts as night
-    function isNightNow() {
-        var h = new Date().getHours();
-        return (h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR);
+    // ---- Open the phone's OWN camera app for the current photo (full sensor quality).
+    //      One tap = one photo; the native camera has its own focus & flash controls. ----
+    function takeNativePhoto() {
+        if (camBusy) return;
+        var input = document.getElementById('camInput');
+        input.value = '';   // let the same slot be re-taken
+        input.onchange = async function () {
+            var file = input.files && input.files[0];
+            input.onchange = null;
+            if (!file) return;   // user backed out of the camera
+            document.getElementById('camShutter').disabled = true;
+            document.getElementById('camBusyText').textContent = 'Processing photo…';
+            document.getElementById('camBusy').hidden = false;
+            var blob = await fileToJpegBlob(file, 2200, 0.9);
+            document.getElementById('camBusy').hidden = true;
+            document.getElementById('camShutter').disabled = false;
+            camShots[camActive] = blob;
+            camQueue.shift();                     // this slot is done
+            if (camQueue.length) { camActive = camQueue[0]; camRenderPrompt(); }
+            else processShots();
+        };
+        input.click();   // opens the built-in camera app
     }
-    async function maybeEnableTorch(stream) {
-        if (!isNightNow()) return;                   // daytime -> never turn on the flash
+    // Downscale a full-size camera photo to a crisp, upload-friendly JPEG (keeps text sharp
+    // for the auto-reader). Respects EXIF orientation; falls back to the original file.
+    async function fileToJpegBlob(file, maxEdge, quality) {
         try {
-            var track = stream.getVideoTracks()[0];
-            if (!track || !track.getCapabilities) return;
-            var caps = track.getCapabilities();
-            if (!caps || !caps.torch) return;        // this camera can't control the flash
-            await track.applyConstraints({ advanced: [{ torch: true }] });
-        } catch (e) { /* torch unsupported on this device/browser — ignore silently */ }
-    }
-    function stopCamStream() {
-        if (camStream) {
-            try {
-                var tr = camStream.getVideoTracks()[0];
-                if (tr && tr.getCapabilities && tr.getCapabilities().torch) {
-                    tr.applyConstraints({ advanced: [{ torch: false }] });   // flash off before release
-                }
-            } catch (e) {}
-            camStream.getTracks().forEach(function(t){ t.stop(); });
-            camStream = null;
+            var bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            var scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+            var c = document.createElement('canvas');
+            c.width = Math.round(bmp.width * scale);
+            c.height = Math.round(bmp.height * scale);
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            if (bmp.close) bmp.close();
+            return await new Promise(function (res) {
+                c.toBlob(function (b) { res(b || file); }, 'image/jpeg', quality);
+            });
+        } catch (e) {
+            return file;   // can't resize here — upload the original full-quality photo as-is
         }
-        var v = document.getElementById('camVideo'); if (v) v.srcObject = null;
     }
     function closeCamera() {
-        stopCamStream();
         document.getElementById('camOverlay').hidden = true;
         camThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
         camThumbUrls = []; camShots = [null, null]; camQueue = [0, 1]; camActive = 0; camRetry = false;
@@ -413,23 +420,6 @@
                 return;
             }
         }
-    }
-    function captureShot() {
-        if (camBusy) return;
-        var v = document.getElementById('camVideo');
-        if (!v.videoWidth) { showToast('Camera still starting — try again', 'danger'); return; }
-        var maxEdge = 1600;
-        var scale = Math.min(1, maxEdge / Math.max(v.videoWidth, v.videoHeight));
-        var c = document.createElement('canvas');
-        c.width = Math.round(v.videoWidth * scale);
-        c.height = Math.round(v.videoHeight * scale);
-        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-        c.toBlob(function(blob){
-            if (blob) camShots[camActive] = blob;
-            camQueue.shift();                     // this slot is done
-            if (camQueue.length) { camActive = camQueue[0]; camRenderPrompt(); }
-            else processShots();
-        }, 'image/jpeg', 0.82);
     }
     // All needed photos captured: scan (classify challan vs diesel), then save to the right place.
     async function processShots() {
@@ -487,7 +477,7 @@
     function reaskBlurry(slots, errMsg) {
         document.getElementById('camBusy').hidden = true;
         document.getElementById('camShutter').disabled = false;
-        if (!camStream) { closeCamera(); return; }
+        document.getElementById('camOverlay').hidden = false;   // keep the capture screen open
         slots.forEach(function(i){ camShots[i] = null; });
         camQueue = slots.slice();
         camActive = camQueue[0];
