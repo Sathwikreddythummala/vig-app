@@ -139,8 +139,10 @@ async def assetlinks():
     """
     from fastapi.responses import JSONResponse as _JSON
     pkg = os.getenv("TWA_PACKAGE_NAME", "com.vigneshwara.fleetdriver")
-    # Default = the upload/local keystore fingerprint committed earlier.
-    default_fp = "3B:C2:0D:86:BC:B2:3C:06:57:13:31:08:CB:EC:F9:D6:6F:DB:7C:25:AC:19:87:9A:02:07:E9:98:A3:03:73:4A"
+    # Default = the Google Play App Signing key SHA-256 for com.vigneshwara.fleetdriver
+    # (from Play Console -> App integrity -> App signing). This is the key that signs
+    # the installed app, so it is what makes the TWA open without a URL bar.
+    default_fp = "FF:19:28:5A:03:02:8F:B7:21:F9:9F:02:D8:39:9D:A9:38:D8:C5:2D:EE:70:29:2E:0B:6B:8D:0B:82:53:0D:D8"
     candidates = [default_fp] + os.getenv("TWA_SHA256_FINGERPRINTS", "").split(",")
     seen = set()
     fingerprints = []
