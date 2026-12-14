@@ -4,6 +4,118 @@
 {% block content %}
 
 <style>
+  /* ============ Standup cockpit — refined layout ============ */
+  .su-wrap{--amber:#F4B20E;--amber-d:#D99A00;--ink:#2b2a24;--muted:#938c7c;
+           --line:rgba(120,100,40,.14);--card:#fffdf7}
+
+  /* Hero */
+  .su-hero{position:relative;overflow:hidden;border-radius:24px;padding:24px 28px;margin-bottom:20px;
+    background:linear-gradient(115deg,#2a2114 0%,#4a3a1b 46%,#6b5114 100%);
+    box-shadow:0 14px 34px rgba(60,44,8,.28)}
+  .su-hero::before,.su-hero::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
+  .su-hero::before{width:280px;height:280px;top:-120px;right:-60px;
+    background:radial-gradient(circle,rgba(244,178,14,.38),transparent 70%)}
+  .su-hero::after{width:200px;height:200px;bottom:-120px;left:28%;
+    background:radial-gradient(circle,rgba(255,213,79,.18),transparent 70%)}
+  .su-hero-row{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:16px;
+    justify-content:space-between;align-items:flex-start}
+  .su-eyebrow{display:inline-flex;align-items:center;gap:7px;font-size:.72rem;font-weight:700;
+    letter-spacing:1.4px;text-transform:uppercase;color:#FFD766;margin-bottom:6px}
+  .su-eyebrow .dot{width:8px;height:8px;border-radius:50%;background:#59d98a;box-shadow:0 0 0 4px rgba(89,217,138,.22);animation:liveBlink 1.6s infinite}
+  .su-hero h1{color:#fff;font-weight:800;font-size:1.7rem;margin:0 0 6px;letter-spacing:-.3px}
+  .su-sub{color:#efe6cf;font-size:.9rem;line-height:1.5;max-width:620px;margin:0}
+  .su-hero-right{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+  .su-datenav{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.1);
+    backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.18);border-radius:40px;padding:5px 7px}
+  .su-datenav .nbtn{width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.14);
+    color:#fff;font-size:.95rem;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
+  .su-datenav .nbtn:hover{background:rgba(255,255,255,.28)}
+  .su-datenav input[type=date]{border:0;background:rgba(255,255,255,.95);border-radius:30px;
+    padding:6px 12px;font-size:.84rem;font-weight:600;color:#3a2f12;width:160px}
+  .su-datenav .today{border:0;background:var(--amber);color:#2b2109;font-weight:700;border-radius:30px;
+    padding:6px 14px;font-size:.82rem;cursor:pointer;white-space:nowrap}
+  .su-datenav .today:hover{background:#ffce45}
+  .su-daylabel{color:#FFD766;font-weight:700;font-size:.92rem}
+
+  /* KPI stat cards */
+  .su-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:20px}
+  .su-stat{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;
+    padding:16px 18px;display:flex;align-items:center;gap:14px;overflow:hidden;
+    box-shadow:0 6px 18px rgba(80,60,10,.07);transition:transform .16s,box-shadow .16s}
+  .su-stat:hover{transform:translateY(-3px);box-shadow:0 12px 26px rgba(80,60,10,.13)}
+  .su-stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+  .su-stat-ic{flex:0 0 46px;width:46px;height:46px;border-radius:14px;display:flex;align-items:center;
+    justify-content:center;font-size:1.3rem;color:#fff;background:var(--c);box-shadow:0 6px 14px var(--cg)}
+  .su-stat-lbl{font-size:.72rem;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)}
+  .su-stat-val{font-size:1.5rem;font-weight:800;color:var(--ink);line-height:1.1;font-variant-numeric:tabular-nums}
+  .su-stat.teal{--c:#17a2b8;--cg:rgba(23,162,184,.3)}
+  .su-stat.green{--c:#2e9e4f;--cg:rgba(46,158,79,.3)}
+  .su-stat.red{--c:#e04545;--cg:rgba(224,69,69,.3)}
+  .su-stat.orange{--c:#f08a24;--cg:rgba(240,138,36,.3)}
+
+  /* Cards + section headers */
+  .su-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px 22px;
+    box-shadow:0 8px 22px rgba(80,60,10,.07)}
+  .su-head{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .su-head-title{display:flex;align-items:center;gap:10px;font-weight:800;font-size:1.06rem;color:var(--ink)}
+  .su-chip{width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    font-size:1rem;background:linear-gradient(135deg,#FFD866,#F4B20E);color:#3a2b06;box-shadow:0 4px 10px rgba(244,178,14,.35)}
+  .su-chip.red{background:linear-gradient(135deg,#ff7b7b,#e04545);color:#fff;box-shadow:0 4px 10px rgba(224,69,69,.35)}
+  .su-chip.green{background:linear-gradient(135deg,#6fd392,#2e9e4f);color:#fff;box-shadow:0 4px 10px rgba(46,158,79,.3)}
+  .su-count{font-size:.72rem;font-weight:800;background:var(--amber);color:#2b2109;border-radius:20px;padding:2px 9px}
+
+  /* Meeting intro invite */
+  .su-intro{display:flex;gap:16px;align-items:center;padding:6px 2px 2px}
+  .su-intro-av{flex:0 0 58px;width:58px;height:58px;border-radius:50%;display:flex;align-items:center;
+    justify-content:center;font-size:28px;background:linear-gradient(135deg,#FFD54F,#F4B20E);color:#3E2723;
+    box-shadow:0 8px 20px rgba(244,178,14,.4)}
+  .su-intro p{margin:0;color:var(--muted);font-size:.9rem;line-height:1.5}
+  .su-btn-start{border:0;border-radius:40px;padding:9px 20px;font-weight:700;font-size:.9rem;cursor:pointer;
+    background:linear-gradient(135deg,#F4B20E,#E09A00);color:#2b2109;box-shadow:0 6px 16px rgba(224,154,0,.35);
+    display:inline-flex;align-items:center;gap:8px;transition:.15s}
+  .su-btn-start:hover{transform:translateY(-1px);box-shadow:0 10px 22px rgba(224,154,0,.45)}
+
+  /* Add-to-do inline */
+  .su-add{display:flex;gap:7px}
+  .su-add input{border:1px solid var(--line);border-radius:30px;padding:6px 14px;font-size:.84rem;width:200px;
+    background:#fff;outline:none}
+  .su-add input:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(244,178,14,.18)}
+  .su-add .addb{border:0;width:36px;border-radius:50%;background:var(--amber);color:#2b2109;font-size:1rem;cursor:pointer}
+
+  /* Right-rail mini cards */
+  .su-mini{padding:16px 18px}
+  .su-mini-head{display:flex;align-items:center;gap:8px;font-weight:800;font-size:.92rem;color:var(--ink);
+    margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+  .su-mini-head .mi{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-size:.85rem;background:rgba(244,178,14,.16);color:#b9870a}
+  .su-mini-head.red .mi{background:rgba(224,69,69,.14);color:#d33}
+  .su-mini-head.green .mi{background:rgba(46,158,79,.14);color:#2e9e4f}
+  .su-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid rgba(120,100,40,.08)}
+  .su-row:last-child{border-bottom:0}
+  .su-row .nm{font-size:.86rem;color:var(--ink);font-weight:600;line-height:1.3}
+  .su-row .dt{font-size:.72rem;color:var(--muted)}
+  .su-row .amt{font-weight:800;font-size:.9rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .su-row .amt.red{color:#e04545}.su-row .amt.green{color:#2e9e4f}
+  .su-empty{color:var(--muted);font-size:.86rem;padding:6px 0}
+
+  /* Recap */
+  .su-recap{background:linear-gradient(180deg,#fffaf0,#fff4da);border:1px solid var(--line);border-radius:18px;
+    padding:15px 17px;margin-bottom:14px;box-shadow:0 6px 16px rgba(80,60,10,.06)}
+  .su-recap .rh{display:flex;align-items:center;gap:8px;font-weight:800;font-size:.82rem;text-transform:uppercase;
+    letter-spacing:.5px;color:#b9870a;margin-bottom:7px}
+  .su-recap .rb{font-size:.88rem;color:#4a4335;line-height:1.55;white-space:pre-wrap}
+
+  /* History table */
+  .su-table{width:100%;border-collapse:separate;border-spacing:0}
+  .su-table th{font-size:.72rem;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);
+    font-weight:700;padding:8px 12px;border-bottom:2px solid var(--line);text-align:left}
+  .su-table td{padding:11px 12px;border-bottom:1px solid rgba(120,100,40,.08);font-size:.86rem;color:var(--ink);vertical-align:top}
+  .su-table tr:hover td{background:rgba(244,178,14,.05)}
+  .su-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  @media(max-width:575px){ .su-hero-right{align-items:flex-start;width:100%} .su-datenav input[type=date]{width:130px} }
+
+  /* ===== virtual meeting stage (kept) ===== */
   #meetTranscript::-webkit-scrollbar{width:8px}
   #meetTranscript::-webkit-scrollbar-thumb{background:rgba(255,193,7,.45);border-radius:8px}
   .meet-dot{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:#7E57C2;animation:meetBlink 1.2s infinite ease-in-out both}
@@ -14,8 +126,6 @@
   #meetComposer .form-control{border:0;background:transparent;box-shadow:none!important;padding-left:18px}
   #meetComposer .btn{border:0;border-radius:0}
   #btnMeetSend{border-radius:0 30px 30px 0;width:52px}
-
-  /* --- virtual meeting stage --- */
   #meetStage{animation:fadeIn .3s ease}
   @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   .meet-stage{position:relative;text-align:center;padding:30px 14px 18px;border-radius:18px;margin-bottom:14px;
@@ -46,165 +156,126 @@
   .ctrl-lbl{display:block;font-size:.66rem;color:#8a84a8;margin-top:5px}
 </style>
 
-<!-- Date selector -->
-<div class="glass-card mb-4 animate-in">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div class="d-flex align-items-center gap-2">
-            <button class="btn btn-outline-warning btn-sm" onclick="changeDay(-1)"><i class="bi bi-chevron-left"></i></button>
-            <input type="date" class="form-control glass-input" id="standupDate" style="width:180px" onchange="loadAll()">
-            <button class="btn btn-outline-warning btn-sm" onclick="changeDay(1)"><i class="bi bi-chevron-right"></i></button>
-            <button class="btn btn-outline-secondary btn-sm" onclick="goToday()"><i class="bi bi-calendar-check"></i> Today</button>
-        </div>
-        <span id="dayLabel" class="fw-bold text-warning fs-5"></span>
-    </div>
-</div>
+<div class="su-wrap">
 
-<!-- Money snapshot -->
-<div class="row g-3 mb-3">
-    <div class="col-xl-3 col-md-6">
-        <div class="glass-card stat-card animate-in" style="animation-delay:0.05s">
-            <div class="stat-icon" style="background:#17a2b8"><i class="bi bi-cash-coin"></i></div>
-            <div class="stat-info"><small>Credited Today</small><h3 id="sCreditToday">₹0</h3></div>
+  <!-- ============ HERO ============ -->
+  <div class="su-hero animate-in">
+    <div class="su-hero-row">
+      <div>
+        <div class="su-eyebrow"><span class="dot"></span> Owner's Cockpit</div>
+        <h1>Daily Standup</h1>
+        <p class="su-sub" id="greetingBox">Loading today's picture…</p>
+      </div>
+      <div class="su-hero-right">
+        <div class="su-datenav">
+          <button class="nbtn" onclick="changeDay(-1)" title="Previous day"><i class="bi bi-chevron-left"></i></button>
+          <input type="date" id="standupDate" onchange="loadAll()">
+          <button class="nbtn" onclick="changeDay(1)" title="Next day"><i class="bi bi-chevron-right"></i></button>
+          <button class="today" onclick="goToday()"><i class="bi bi-calendar-check"></i> Today</button>
         </div>
+        <div id="dayLabel" class="su-daylabel"></div>
+      </div>
     </div>
-    <div class="col-xl-3 col-md-6">
-        <div class="glass-card stat-card animate-in" style="animation-delay:0.1s">
-            <div class="stat-icon" style="background:#28a745"><i class="bi bi-graph-up-arrow"></i></div>
-            <div class="stat-info"><small>Credited This Month</small><h3 id="sCreditMonth">₹0</h3></div>
-        </div>
-    </div>
-    <div class="col-xl-3 col-md-6">
-        <div class="glass-card stat-card animate-in" style="animation-delay:0.15s">
-            <div class="stat-icon" style="background:#dc3545"><i class="bi bi-hourglass-split"></i></div>
-            <div class="stat-info"><small>Outstanding (total)</small><h3 id="sOutstanding">₹0</h3></div>
-        </div>
-    </div>
-    <div class="col-xl-3 col-md-6">
-        <div class="glass-card stat-card animate-in" style="animation-delay:0.2s">
-            <div class="stat-icon" style="background:#fd7e14"><i class="bi bi-exclamation-triangle"></i></div>
-            <div class="stat-info"><small>Overdue (&gt;30 days)</small><h3 id="sOverdue">₹0</h3></div>
-        </div>
-    </div>
-</div>
+  </div>
 
-<!-- Voice standup meeting -->
-<div class="glass-card mb-3 animate-in" style="animation-delay:0.22s">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h5 class="fw-bold mb-0"><i class="bi bi-camera-video-fill text-warning me-1"></i> Standup Meeting</h5>
-        <button class="btn btn-warning btn-sm" id="btnStart" onclick="startMeeting()"><i class="bi bi-camera-video-fill"></i> Start meeting</button>
+  <!-- ============ KPI STATS ============ -->
+  <div class="su-stats">
+    <div class="su-stat teal animate-in" style="animation-delay:.05s">
+      <div class="su-stat-ic"><i class="bi bi-cash-coin"></i></div>
+      <div><div class="su-stat-lbl">Credited today</div><div class="su-stat-val" id="sCreditToday">₹0</div></div>
     </div>
+    <div class="su-stat green animate-in" style="animation-delay:.1s">
+      <div class="su-stat-ic"><i class="bi bi-graph-up-arrow"></i></div>
+      <div><div class="su-stat-lbl">Credited this month</div><div class="su-stat-val" id="sCreditMonth">₹0</div></div>
+    </div>
+    <div class="su-stat red animate-in" style="animation-delay:.15s">
+      <div class="su-stat-ic"><i class="bi bi-hourglass-split"></i></div>
+      <div><div class="su-stat-lbl">Outstanding</div><div class="su-stat-val" id="sOutstanding">₹0</div></div>
+    </div>
+    <div class="su-stat orange animate-in" style="animation-delay:.2s">
+      <div class="su-stat-ic"><i class="bi bi-exclamation-triangle"></i></div>
+      <div><div class="su-stat-lbl">Overdue &gt;30d</div><div class="su-stat-val" id="sOverdue">₹0</div></div>
+    </div>
+  </div>
 
-    <div id="meetIntro" class="small text-muted">Start the meeting and your standup host joins the call — it greets you, walks through today's numbers, and saves the summary. It talks; answer out loud or type. (Voice works best in Chrome / Edge; allow the mic when asked.)</div>
+  <!-- ============ MAIN ============ -->
+  <div id="agentBriefBox" class="su-recap" style="display:none"></div>
 
-    <div id="meetStage" style="display:none">
-        <div class="meet-stage">
+      <!-- Meeting -->
+      <div class="su-card mb-3 animate-in" style="animation-delay:.22s">
+        <div class="su-head">
+          <div class="su-head-title"><span class="su-chip"><i class="bi bi-camera-video-fill"></i></span> Standup Meeting</div>
+          <button class="su-btn-start" id="btnStart" onclick="startMeeting()"><i class="bi bi-camera-video-fill"></i> Start meeting</button>
+        </div>
+
+        <div id="meetIntro" class="su-intro">
+          <div class="su-intro-av"><i class="bi bi-person-video3"></i></div>
+          <p>Press <b>Start meeting</b> and your standup host joins the call — it greets you, walks the numbers, looks up anything you ask (any invoice, party, or balance), chases your open to-dos, and saves the summary. It talks; answer out loud or type. <span style="opacity:.8">(Voice works best in Chrome / Edge — allow the mic when asked.)</span></p>
+        </div>
+
+        <div id="meetStage" style="display:none">
+          <div class="meet-stage">
             <div class="meet-live" id="meetLive"><span class="dot"></span> LIVE</div>
             <div class="meet-timer" id="meetTimer">00:00</div>
             <div class="host-tile" id="hostTile">
-                <div class="host-ring"></div>
-                <div class="host-ring r2"></div>
-                <div class="host-av"><i class="bi bi-person-video3"></i></div>
+              <div class="host-ring"></div>
+              <div class="host-ring r2"></div>
+              <div class="host-av"><i class="bi bi-person-video3"></i></div>
             </div>
             <div class="fw-bold mt-2" style="font-size:.98rem">Standup Host</div>
             <div id="meetStatus" class="state">connecting…</div>
-        </div>
+          </div>
 
-        <div id="meetTranscript" style="max-height:360px;min-height:120px;overflow-y:auto;padding:16px;border-radius:18px;background:linear-gradient(180deg,#FFFDF5,#FFF6DC);border:1px solid rgba(255,193,7,.3);"></div>
+          <div id="meetTranscript" style="max-height:360px;min-height:120px;overflow-y:auto;padding:16px;border-radius:18px;background:linear-gradient(180deg,#FFFDF5,#FFF6DC);border:1px solid rgba(255,193,7,.3);"></div>
 
-        <div id="meetTypeRow" class="mt-2" style="display:none">
+          <div id="meetTypeRow" class="mt-2" style="display:none">
             <div id="meetComposer" class="d-flex align-items-center">
-                <input type="text" class="form-control" id="meetInput" placeholder="Type your answer…" autocomplete="off">
-                <button class="btn btn-warning" id="btnMeetSend" onclick="sendTyped()" title="Send"><i class="bi bi-send-fill"></i></button>
+              <input type="text" class="form-control" id="meetInput" placeholder="Type your answer…" autocomplete="off">
+              <button class="btn btn-warning" id="btnMeetSend" onclick="sendTyped()" title="Send"><i class="bi bi-send-fill"></i></button>
             </div>
-        </div>
+          </div>
 
-        <div class="meet-controls">
+          <div class="meet-controls">
             <div class="text-center">
-                <button class="ctrl-btn mic" id="btnSpeak" onclick="listen()" title="Speak"><i class="bi bi-mic-fill"></i></button>
-                <span class="ctrl-lbl">Speak</span>
+              <button class="ctrl-btn mic" id="btnSpeak" onclick="listen()" title="Speak"><i class="bi bi-mic-fill"></i></button>
+              <span class="ctrl-lbl">Speak</span>
             </div>
             <div class="text-center">
-                <button class="ctrl-btn end" id="btnWrap" onclick="wrapMeeting()" title="Finish &amp; save"><i class="bi bi-telephone-x-fill"></i></button>
-                <span class="ctrl-lbl">End &amp; save</span>
+              <button class="ctrl-btn end" id="btnWrap" onclick="wrapMeeting()" title="Finish &amp; save"><i class="bi bi-telephone-x-fill"></i></button>
+              <span class="ctrl-lbl">End &amp; save</span>
             </div>
-        </div>
-        <div class="text-center mt-2">
+          </div>
+          <div class="text-center mt-2">
             <button class="btn btn-link btn-sm text-muted p-0" id="btnStop" onclick="stopMeeting()" style="display:none;font-size:.78rem">leave without saving</button>
+          </div>
         </div>
+      </div>
+
+      <!-- Action items -->
+      <div class="su-card animate-in" style="animation-delay:.24s">
+        <div class="su-head">
+          <div class="su-head-title"><span class="su-chip"><i class="bi bi-list-check"></i></span> Action Items
+            <span id="todoCount" class="su-count" style="display:none"></span></div>
+          <div class="su-add">
+            <input type="text" id="todoAddInput" placeholder="Add a to-do…" autocomplete="off">
+            <button class="addb" onclick="addTodo()" title="Add"><i class="bi bi-plus-lg"></i></button>
+          </div>
+        </div>
+        <div id="todoOpen"><div class="su-empty">Loading…</div></div>
+        <div id="todoDoneWrap" style="display:none">
+          <div class="small text-muted mt-3 mb-2 fw-semibold" style="text-transform:uppercase;letter-spacing:.4px;font-size:.72rem">Recently closed</div>
+          <div id="todoDone"></div>
+        </div>
+      </div>
+
+  <!-- ============ HISTORY ============ -->
+  <div class="su-card mt-3 animate-in">
+    <div class="su-head">
+      <div class="su-head-title"><span class="su-chip"><i class="bi bi-clock-history"></i></span> Past standups</div>
     </div>
-</div>
+    <div id="historyList"><div class="su-empty">Loading…</div></div>
+  </div>
 
-<!-- To-do / action items the standup is tracking -->
-<div class="glass-card mb-3 animate-in" style="animation-delay:0.24s">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h5 class="fw-bold mb-0"><i class="bi bi-list-check text-warning me-1"></i> Action Items
-            <span id="todoCount" class="badge bg-warning text-dark ms-1" style="display:none"></span></h5>
-        <div class="d-flex gap-2">
-            <input type="text" class="form-control glass-input form-control-sm" id="todoAddInput" placeholder="Add a to-do…" style="width:210px" autocomplete="off">
-            <button class="btn btn-warning btn-sm" onclick="addTodo()" title="Add"><i class="bi bi-plus-lg"></i></button>
-        </div>
-    </div>
-    <div id="todoOpen"><div class="text-muted small">Loading…</div></div>
-    <div id="todoDoneWrap" style="display:none">
-        <div class="small text-muted mt-3 mb-1 fw-semibold">Recently closed</div>
-        <div id="todoDone"></div>
-    </div>
-</div>
-
-<div class="row g-3">
-    <!-- Left: the standup form -->
-    <div class="col-lg-7">
-        <div class="glass-card animate-in">
-            <h5 class="fw-bold mb-3"><i class="bi bi-clipboard-check text-warning me-1"></i> Today's Standup</h5>
-
-            <div id="greetingBox" class="alert alert-warning border mb-3" style="font-size:0.92rem"></div>
-
-            <div id="agentBriefBox" class="alert alert-light border mb-3" style="display:none;white-space:pre-wrap;font-size:0.9rem"></div>
-
-            <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-trophy text-success me-1"></i><span id="qWins">Wins / collected today</span></label>
-                <textarea class="form-control glass-input" id="fWins" rows="2" placeholder="Type your answer..."></textarea>
-            </div>
-            <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-telephone text-primary me-1"></i><span id="qFollow">Follow-ups (who to chase)</span></label>
-                <textarea class="form-control glass-input" id="fFollow" rows="2" placeholder="Type your answer..."></textarea>
-            </div>
-            <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-cone-striped text-danger me-1"></i><span id="qBlockers">Blockers</span></label>
-                <textarea class="form-control glass-input" id="fBlockers" rows="2" placeholder="Type your answer..."></textarea>
-            </div>
-            <div class="mb-3">
-                <label class="form-label fw-semibold"><i class="bi bi-journal-text me-1"></i><span id="qNotes">Notes</span></label>
-                <textarea class="form-control glass-input" id="fNotes" rows="2" placeholder="Type your answer..."></textarea>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-                <button class="btn btn-warning" onclick="saveStandup()"><i class="bi bi-save me-1"></i>Save standup</button>
-                <span id="saveStatus" class="text-muted small"></span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Right: money detail -->
-    <div class="col-lg-5">
-        <div class="glass-card animate-in mb-3">
-            <h6 class="fw-bold mb-2"><i class="bi bi-exclamation-circle text-danger me-1"></i>Overdue bills</h6>
-            <div id="overdueList" class="small text-muted">Loading…</div>
-        </div>
-        <div class="glass-card animate-in mb-3">
-            <h6 class="fw-bold mb-2"><i class="bi bi-building me-1"></i>Who owes the most</h6>
-            <div id="vendorList" class="small text-muted">Loading…</div>
-        </div>
-        <div class="glass-card animate-in">
-            <h6 class="fw-bold mb-2"><i class="bi bi-cash-stack text-success me-1"></i>Recent credits</h6>
-            <div id="creditList" class="small text-muted">Loading…</div>
-        </div>
-    </div>
-</div>
-
-<!-- History -->
-<div class="glass-card animate-in mt-3">
-    <h5 class="fw-bold mb-3"><i class="bi bi-clock-history text-warning me-1"></i> Past standups</h5>
-    <div id="historyList" class="small text-muted">Loading…</div>
 </div>
 
 {% endblock %}
@@ -233,28 +304,7 @@ async function loadBrief(){
     document.getElementById('sOutstanding').textContent = inr(b.outstanding_total);
     document.getElementById('sOverdue').textContent = inr(b.overdue_total);
     document.getElementById('dayLabel').textContent = new Date(d+'T00:00:00').toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
-
     if (b.greeting){ document.getElementById('greetingBox').textContent = b.greeting; }
-    const fq = b.field_questions || {};
-    if (fq.wins)      document.getElementById('qWins').textContent = fq.wins;
-    if (fq.followups) document.getElementById('qFollow').textContent = fq.followups;
-    if (fq.blockers)  document.getElementById('qBlockers').textContent = fq.blockers;
-    if (fq.notes)     document.getElementById('qNotes').textContent = fq.notes;
-
-    const ov = b.overdue || [];
-    document.getElementById('overdueList').innerHTML = ov.length ? ov.map(x =>
-        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.invoice)} · ${esc(x.vendor)}<br><span class="text-muted" style="font-size:.75rem">${esc(x.date)}</span></span><span class="fw-semibold text-danger">${inr(x.balance)}</span></div>`
-    ).join('') : '<span class="text-success">Nothing overdue 🎉</span>';
-
-    const vl = b.top_vendors || [];
-    document.getElementById('vendorList').innerHTML = vl.length ? vl.map(x =>
-        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.vendor)}</span><span class="fw-semibold">${inr(x.balance)}</span></div>`
-    ).join('') : '<span class="text-success">All settled</span>';
-
-    const cl = b.recent_credits || [];
-    document.getElementById('creditList').innerHTML = cl.length ? cl.map(x =>
-        `<div class="d-flex justify-content-between border-bottom py-1"><span>${esc(x.date)} · ${esc(x.vendor||'—')}<br><span class="text-muted" style="font-size:.75rem">${esc(x.mode||'')} ${esc(x.ref||'')}</span></span><span class="fw-semibold text-success">${inr(x.amount)}</span></div>`
-    ).join('') : '<span class="text-muted">No credits recorded</span>';
 }
 
 async function loadToday(){
@@ -262,28 +312,11 @@ async function loadToday(){
     const r = await fetch('/api/standup/today?date=' + d);
     const j = await r.json();
     const n = j.note;
-    document.getElementById('fWins').value = n ? (n.Wins||'') : '';
-    document.getElementById('fBlockers').value = n ? (n.Blockers||'') : '';
-    document.getElementById('fFollow').value = n ? (n.FollowUps||'') : '';
-    document.getElementById('fNotes').value = n ? (n.Notes||'') : '';
     const ab = document.getElementById('agentBriefBox');
-    if (n && n.AgentBrief){ ab.style.display='block'; ab.innerHTML = '<strong>Agent brief:</strong>\n' + esc(n.AgentBrief); }
-    else { ab.style.display='none'; }
-    document.getElementById('saveStatus').textContent = n ? ('Saved ' + (n.UpdatedDate||n.CreatedDate||'')) : '';
-}
-
-async function saveStandup(){
-    const fd = new FormData();
-    fd.append('date', getDate());
-    fd.append('wins', document.getElementById('fWins').value);
-    fd.append('blockers', document.getElementById('fBlockers').value);
-    fd.append('followups', document.getElementById('fFollow').value);
-    fd.append('notes', document.getElementById('fNotes').value);
-    document.getElementById('saveStatus').textContent = 'Saving…';
-    const r = await fetch('/api/standup/save', { method:'POST', body: fd });
-    const j = await r.json();
-    document.getElementById('saveStatus').textContent = j.ok ? ('✓ ' + j.action + ' at ' + new Date().toLocaleTimeString('en-IN')) : ('Error: ' + (j.error||'failed'));
-    loadHistory();
+    if (n && n.AgentBrief){
+        ab.style.display = 'block';
+        ab.innerHTML = '<div class="rh"><i class="bi bi-stars"></i> Last recap</div><div class="rb">' + esc(n.AgentBrief) + '</div>';
+    } else { ab.style.display = 'none'; }
 }
 
 async function loadHistory(){
@@ -291,17 +324,17 @@ async function loadHistory(){
     const j = await r.json();
     const rows = (j.notes||[]);
     document.getElementById('historyList').innerHTML = rows.length ? (
-        '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>'
-        + '<th>Date</th><th class="text-end">Credited</th><th class="text-end">Outstanding</th><th>Wins</th><th>Blockers</th></tr></thead><tbody>'
+        '<div class="table-responsive"><table class="su-table"><thead><tr>'
+        + '<th>Date</th><th class="num">Credited</th><th class="num">Outstanding</th><th>Wins</th><th>Blockers</th></tr></thead><tbody>'
         + rows.map(n => `<tr>
             <td class="fw-semibold">${esc(String(n.Date).slice(0,10))}</td>
-            <td class="text-end text-success">${inr(n.CreditedToday)}</td>
-            <td class="text-end">${inr(n.OutstandingTotal)}</td>
-            <td style="max-width:220px">${esc(n.Wins||'')}</td>
-            <td style="max-width:220px">${esc(n.Blockers||'')}</td>
+            <td class="num" style="color:#2e9e4f">${inr(n.CreditedToday)}</td>
+            <td class="num">${inr(n.OutstandingTotal)}</td>
+            <td style="max-width:260px">${esc(n.Wins||'')}</td>
+            <td style="max-width:260px">${esc(n.Blockers||'')}</td>
           </tr>`).join('')
         + '</tbody></table></div>'
-    ) : '<span class="text-muted">No standups saved yet.</span>';
+    ) : '<div class="su-empty">No standups saved yet.</div>';
 }
 
 // ---------------- Voice standup meeting ----------------
@@ -355,8 +388,6 @@ function meetTyping(on){
         t.appendChild(el); t.scrollTop = t.scrollHeight;
     } else if (el){ el.remove(); }
 }
-
-// Host avatar state: '', 'speaking', 'listening', 'thinking'
 function meetFace(state){
     const tile = document.getElementById('hostTile');
     if (tile) tile.className = 'host-tile' + (state ? ' ' + state : '');
@@ -409,15 +440,15 @@ function wrapMeeting(){
 }
 
 async function turn(){
-    if (meetBusy) return;          // a reply is already in flight — ignore re-entry (Bug 2)
+    if (meetBusy) return;
     meetBusy = true;
     meetStatus('<span style="opacity:.85">💭 thinking…</span>');
     meetFace('thinking'); micOn(false);
     meetTyping(true);
-    if (recogStop) recogStop();    // stop the mic *intentionally* so it doesn't auto-restart (Bug 1)
+    if (recogStop) recogStop();
     let j;
     const ctrl = new AbortController();
-    const killer = setTimeout(() => ctrl.abort(), 150000);   // never leave the meeting stuck on "thinking…"
+    const killer = setTimeout(() => ctrl.abort(), 150000);
     try {
         const r = await fetch('/api/standup/meeting', {
             method:'POST', headers:{'Content-Type':'application/json'},
@@ -426,7 +457,7 @@ async function turn(){
         });
         j = await r.json();
     } catch(e){
-        meetFace('');              // don't leave the host stuck dimmed on "thinking" (Bug 3)
+        meetFace('');
         meetStatus(ctrl.signal.aborted
             ? 'That took too long — tap <i class="bi bi-mic"></i> or type to try again.'
             : 'Network error — tap <i class="bi bi-mic"></i> or type to try again.');
@@ -455,7 +486,6 @@ let meetVoice = null;
 function pickVoice(){
     if (!TTS) return null;
     const vs = window.speechSynthesis.getVoices() || [];
-    // prefer a natural Indian/English voice; avoid robotic default where possible
     return vs.find(v=>/en.?IN/i.test(v.lang) && /google/i.test(v.name))
         || vs.find(v=>/en.?IN/i.test(v.lang))
         || vs.find(v=>/google.*(uk|british|english)/i.test(v.name))
@@ -470,7 +500,6 @@ function speak(text, after){
     window.speechSynthesis.cancel();
     if (!meetVoice) meetVoice = pickVoice();
     const clean = text.replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
-    // split into sentences so long replies don't stall (Chrome bug) and sound natural
     const parts = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
     meetStatus('🔊 speaking…');
     meetFace('speaking');
@@ -487,7 +516,6 @@ function speak(text, after){
         u.onerror = next;
         window.speechSynthesis.speak(u);
     };
-    // watchdog in case onend never fires
     const words = clean.split(' ').length;
     setTimeout(() => { if (!done){ finish(); } }, Math.max(4000, words * 450));
     next();
@@ -503,11 +531,10 @@ function listen(){
     recog = new SR();
     recog.lang = 'en-IN'; recog.interimResults = true; recog.maxAlternatives = 1; recog.continuous = true;
     let finalText = '', lastInterim = '', submitted = false, silence = null, stopping = false, restarts = 0;
-    const SILENCE_MS = 4500;    // wait this long after you stop talking before replying (room to think mid-sentence)
-    const MAX_RESTARTS = 15;    // keep the mic alive across the browser's own auto-stops
-    const pending = () => (finalText + ' ' + lastInterim).trim();   // include not-yet-final words
+    const SILENCE_MS = 4500;
+    const MAX_RESTARTS = 15;
+    const pending = () => (finalText + ' ' + lastInterim).trim();
     const self = recog;
-    // Let turn() stop THIS recognizer deliberately, so onend doesn't auto-restart it mid-turn (Bug 1)
     recogStop = () => { stopping = true; micOn(false); try { self.stop(); } catch(e){} };
     meetStatus('<span style="color:#9fe6a0">🎤 listening… take your time</span>');
     meetFace('listening'); micOn(true);
@@ -532,24 +559,21 @@ function listen(){
         const shown = pending();
         meetStatus('<span class="text-success">🎤 ' + esc(shown || 'listening…') + '</span>');
         if (silence) clearTimeout(silence);
-        silence = setTimeout(submit, SILENCE_MS);   // only reply after you've truly paused
+        silence = setTimeout(submit, SILENCE_MS);
     };
     recog.onerror = (ev) => {
-        if (ev.error === 'no-speech' || ev.error === 'aborted') return;   // onend will keep the mic alive / we stopped it
+        if (ev.error === 'no-speech' || ev.error === 'aborted') return;
         stopping = true; micOn(false); meetFace('');
         meetStatus('Mic issue (' + esc(ev.error) + ') — type your answer below.');
         document.getElementById('meetInput').focus();
     };
     recog.onend = () => {
-        // The browser ends the recognizer on its own after a pause, or on long input (common on Android).
-        // If the user genuinely paused, the silence timer already called submit(). Otherwise keep listening
-        // so a long sentence isn't cut off or left stuck on "listening…".
         if (submitted || stopping || !meetActive) return;
         if (restarts++ < MAX_RESTARTS){
             setTimeout(() => { if (!submitted && !stopping && meetActive){ try { self.start(); } catch(e){ submit(); } } }, 200);
             return;
         }
-        submit();   // stop restarting — send whatever we captured
+        submit();
     };
     try { recog.start(); } catch(e){ meetStatus('Could not start mic — type your answer below.'); }
 }
@@ -557,7 +581,7 @@ function listen(){
 function sendTyped(){
     const el = document.getElementById('meetInput');
     const v = (el.value||'').trim();
-    if (!v || !meetActive || meetBusy) return;   // keep the text if a reply is still in flight
+    if (!v || !meetActive || meetBusy) return;
     el.value = '';
     meetMsgs.push({ role:'user', content: v }); meetBubble('user', v);
     turn();
@@ -583,7 +607,7 @@ async function loadTasks(){
         badge.style.display = ''; badge.textContent = open.length + (d.counts && d.counts.slipped ? ' · ' + d.counts.slipped + ' slipped' : '');
     } else { badge.style.display = 'none'; }
     openEl.innerHTML = open.length ? open.map(t => todoRow(t, false)).join('')
-        : '<div class="text-muted small">No open action items. Run a standup and the host will set a few. ✅</div>';
+        : '<div class="su-empty">No open action items. Run a standup and the host will set a few. ✅</div>';
     document.getElementById('todoDoneWrap').style.display = done.length ? 'block' : 'none';
     doneEl.innerHTML = done.map(t => todoRow(t, true)).join('');
 }
@@ -608,7 +632,7 @@ function todoRow(t, isDone){
         : '<button class="btn btn-sm btn-link text-success p-0 ms-2" title="Done" onclick="setTodo(\''+id+'\',\'done\')"><i class="bi bi-check-lg"></i></button>'
           + '<button class="btn btn-sm btn-link text-danger p-0 ms-1" title="Mark slipped" onclick="setTodo(\''+id+'\',\'slipped\')"><i class="bi bi-exclamation-lg"></i></button>'
           + '<button class="btn btn-sm btn-link text-muted p-0 ms-1" title="Delete" onclick="delTodo(\''+id+'\')"><i class="bi bi-trash"></i></button>';
-    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;margin-bottom:6px;border-left:3px solid '+left+';background:'+bg+';border-radius:8px">'
+    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:9px 11px;margin-bottom:7px;border-left:3px solid '+left+';background:'+bg+';border-radius:10px">'
         + '<i class="bi '+icon+'" style="margin-top:2px;color:'+left+'"></i>'
         + '<div style="flex:1;min-width:0">'
         + '<div style="font-size:.9rem;'+(isDone?'text-decoration:line-through;opacity:.75':'')+'">'+esc(t.Task||'')+meta+'</div>'

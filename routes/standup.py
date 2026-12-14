@@ -185,7 +185,7 @@ def compute_brief(target_date: str = ""):
         f"Good day. Here's where the business stands on {today_s}. "
         f"This month: {_inr(credited_month)} collected against {_inr(billed_month)} billed; "
         f"{_inr(outstanding_total)} still outstanding ({_inr(overdue_total)} overdue). "
-        f"Let's run your standup — answer below."
+        f"Press Start meeting to run today's standup."
     )
 
     questions = [q_wins, q_followups, q_blockers, q_notes]
