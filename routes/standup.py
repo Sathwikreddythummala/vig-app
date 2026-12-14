@@ -356,6 +356,15 @@ def _build_meeting_system(b, ctx):
         "owner asks who paid, or for a split of the month's money, READ IT OUT from that list (round "
         "the figures when speaking) — do NOT say you can't see it or that you only have a few. Only say "
         "it's not available if that list is genuinely empty.\n"
+        "LIVE LOOKUP — you are NOT limited to the figures above. You have a tool, business_data, that "
+        "reads the live company database. The moment the owner asks about anything specific — a "
+        "particular invoice (e.g. 'what's the status of VIG-125'), a client/party, a vehicle, the exact "
+        "outstanding, who paid this month, overdue or unpaid bills — CALL business_data and answer from "
+        "what it returns. NEVER say you don't know, can't see it, or that they should check the system — "
+        "look it up. You can call it several times in one turn if needed. Keep the spoken answer short "
+        "and rounded, but be specific (name the invoice, the party, the figure). One thing it does NOT "
+        "know: whether an invoice has a UKSC 'case ID' / was acknowledged by Ultratech over email — that "
+        "lives outside this database, so for those, lean on the open to-dos below.\n"
         f"WHO OWES THE MOST: {td}.\n"
         f"OVERDUE BILLS: {ov}.\n"
         f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
@@ -473,6 +482,151 @@ def _apply_tasks(day, summary):
         append_row("StandupTasks", build_row("StandupTasks", vals))
 
 
+# --- Live data lookup the host can call DURING the meeting -------------------
+# This is what makes the host able to answer real questions (like the assistant
+# does) instead of being stuck with the fixed snapshot: it reads the live
+# Billing / Receivables tables on demand.
+BUSINESS_TOOLS = [{
+    "name": "business_data",
+    "description": (
+        "Look up LIVE billing and collection facts for Vigneshwara Enterprises from the company "
+        "database. Call this WHENEVER the owner asks about anything specific — a particular invoice "
+        "(e.g. VIG-125), a client/party (e.g. Ultratech Uppal, Prism), a vehicle, the exact "
+        "outstanding, who paid this month, overdue bills, or unpaid invoices. Do NOT guess and do "
+        "NOT say you can't see it — call this tool and answer from what it returns. Figures come "
+        "back exact; round them when you speak."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["invoice", "party", "outstanding", "collections", "overdue", "unpaid"],
+                "description": (
+                    "invoice = all lines + status for one invoice number; party = a client's billed/"
+                    "collected/outstanding + open bills; outstanding = total + party-wise split of all "
+                    "money owed to us; collections = who paid in a month; overdue = bills older than 30 "
+                    "days still unpaid; unpaid = unpaid invoices (optionally for a month)."
+                ),
+            },
+            "arg": {
+                "type": "string",
+                "description": (
+                    "For invoice: the invoice number e.g. VIG-125. For party: client name e.g. 'Uppal' "
+                    "or 'Prism'. For collections/unpaid: a month as YYYY-MM (optional). Leave empty for "
+                    "outstanding and overdue."
+                ),
+            },
+        },
+        "required": ["action"],
+    },
+}]
+
+
+def _biz_tool(action, arg):
+    """Execute a business_data lookup and return a short text answer for the host."""
+    billing = get_all_records("Billing")
+    receivables = get_all_records("Receivables")
+    action = (action or "").strip().lower()
+    arg = (arg or "").strip()
+    bill_vendor = {str(b.get("BillID", "")): (b.get("VendorName", "") or "") for b in billing}
+
+    if action == "invoice":
+        au = arg.upper().replace(" ", "")
+        rows = [b for b in billing
+                if str(b.get("InvoiceNumber", "")).strip().upper().replace(" ", "") == au]
+        if not rows and au:
+            rows = [b for b in billing if au in str(b.get("InvoiceNumber", "")).upper().replace(" ", "")]
+        if not rows:
+            return f"No invoice matching '{arg}' in the system."
+        total = sum(_f(b.get("TotalAmount")) for b in rows)
+        bal = sum(_f(b.get("BalanceAmount")) for b in rows)
+        lines = [f"{b.get('InvoiceNumber')} | {b.get('VendorName')} | veh {b.get('VehicleNumber')} "
+                 f"| total {_inr(b.get('TotalAmount'))} | balance {_inr(b.get('BalanceAmount'))} "
+                 f"| {b.get('PaymentStatus')} | work {b.get('WorkingMonth')} pay {b.get('PaymentMonth')}"
+                 for b in rows]
+        return (f"Invoice {arg}: {len(rows)} line(s), total {_inr(total)}, balance {_inr(bal)}.\n"
+                + "\n".join(lines))
+
+    if action == "party":
+        q = arg.lower()
+        rows = [b for b in billing if q in str(b.get("VendorName", "")).lower()] if q else billing
+        if not rows:
+            return f"No party matching '{arg}'."
+        billed = sum(_f(b.get("TotalAmount")) for b in rows)
+        paid = sum(_f(b.get("PaidAmount")) for b in rows)
+        bal = sum(_f(b.get("BalanceAmount")) for b in rows)
+        open_rows = sorted((b for b in rows if _f(b.get("BalanceAmount")) > 0),
+                           key=lambda x: -_f(x.get("BalanceAmount")))
+        open_list = "; ".join(f"{b.get('InvoiceNumber')} {_inr(b.get('BalanceAmount'))}"
+                              for b in open_rows[:25]) or "none"
+        return (f"'{arg}': {len(rows)} bills. Billed {_inr(billed)}, collected {_inr(paid)}, "
+                f"outstanding {_inr(bal)}. Open bills: {open_list}.")
+
+    if action == "outstanding":
+        by = defaultdict(float)
+        for b in billing:
+            bal = _f(b.get("BalanceAmount"))
+            if bal > 0:
+                by[str(b.get("VendorName", "") or "Unknown")] += bal
+        if not by:
+            return "Nothing outstanding."
+        total = sum(by.values())
+        lines = "; ".join(f"{k} {_inr(v)}" for k, v in sorted(by.items(), key=lambda x: -x[1]))
+        return f"Total outstanding {_inr(total)}. By party: {lines}."
+
+    if action == "collections":
+        month = arg or datetime.now(IST).strftime("%Y-%m")
+        by = defaultdict(float)
+        for r in receivables:
+            if str(r.get("ReceiveDate", ""))[:7] == month:
+                v = ((r.get("VendorName", "") or "").strip()
+                     or bill_vendor.get(str(r.get("BillID", "")), "").strip() or "Unknown")
+                by[v] += _f(r.get("Amount"))
+        if not by:
+            return f"No collections recorded in {month}."
+        total = sum(by.values())
+        lines = "; ".join(f"{k} {_inr(v)}" for k, v in sorted(by.items(), key=lambda x: -x[1]))
+        return f"Collections in {month}: total {_inr(total)}. By party: {lines}."
+
+    if action == "overdue":
+        today = datetime.now(IST).date()
+        cutoff = today - timedelta(days=30)
+        rows = []
+        for b in billing:
+            bal = _f(b.get("BalanceAmount"))
+            if bal <= 0:
+                continue
+            d = str(b.get("InvoiceDate", ""))[:10]
+            try:
+                if datetime.strptime(d, "%Y-%m-%d").date() < cutoff:
+                    rows.append((b, bal))
+            except ValueError:
+                pass
+        if not rows:
+            return "No bills overdue beyond 30 days."
+        rows.sort(key=lambda x: -x[1])
+        total = sum(x[1] for x in rows)
+        lines = "; ".join(f"{b.get('InvoiceNumber')} {b.get('VendorName')} {_inr(bal)} "
+                          f"({str(b.get('InvoiceDate',''))[:10]})" for b, bal in rows[:25])
+        return f"Overdue total {_inr(total)} across {len(rows)} bills: {lines}."
+
+    if action == "unpaid":
+        month = arg
+        rows = [b for b in billing if _f(b.get("BalanceAmount")) > 0
+                and (not month or month in (str(b.get("WorkingMonth", "")), str(b.get("PaymentMonth", ""))))]
+        if not rows:
+            return "No unpaid bills" + (f" for {month}." if month else ".")
+        rows.sort(key=lambda b: -_f(b.get("BalanceAmount")))
+        total = sum(_f(b.get("BalanceAmount")) for b in rows)
+        lines = "; ".join(f"{b.get('InvoiceNumber')} {b.get('VendorName')} {_inr(b.get('BalanceAmount'))}"
+                          for b in rows[:40])
+        return f"Unpaid: {len(rows)} bills, {_inr(total)}. {lines}."
+
+    return ("Unknown action. Use: invoice (arg=VIG-xxx), party (arg=client name), outstanding, "
+            "collections (arg=YYYY-MM), overdue, unpaid (arg=YYYY-MM optional).")
+
+
 @router.post("/api/standup/meeting")
 async def standup_meeting(request: Request):
     user = _user(request)
@@ -498,56 +652,100 @@ async def standup_meeting(request: Request):
 
     b = compute_brief(day)
     ctx = _meeting_context(day)
-    body = {
-        "model": MEETING_MODEL,
-        "max_tokens": 1200,
-        "system": _build_meeting_system(b, ctx),
-        "messages": conv,
-        "stream": True,
-    }
-    # Stream the reply instead of waiting for one big response. A longer answer
-    # used to stall the whole request past the timeout and freeze the meeting on
-    # "thinking…". With streaming, tokens keep the connection alive and the read
-    # timeout is per-chunk, so a long reply arrives fine.
-    text_parts = []
+    messages = list(conv)
+
+    # Stream each turn (long replies never freeze the meeting), and give the host
+    # the business_data tool so it can look up ANY invoice / party / figure live
+    # and actually answer the owner — instead of being stuck with the snapshot.
+    # When the model asks for a tool we run it and loop until it has a final reply.
+    text = ""
     try:
         timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
         async with httpx.AsyncClient(timeout=timeout) as hc:
-            async with hc.stream(
-                "POST",
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": settings.ANTHROPIC_API_KEY,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json=body,
-            ) as resp:
-                if resp.status_code != 200:
-                    detail = ""
-                    try:
-                        err = _json.loads(await resp.aread())
-                        detail = err.get("error", {}).get("message", "")
-                    except Exception:
+            for _step in range(6):
+                body = {
+                    "model": MEETING_MODEL,
+                    "max_tokens": 1200,
+                    "system": _build_meeting_system(b, ctx),
+                    "messages": messages,
+                    "tools": BUSINESS_TOOLS,
+                    "stream": True,
+                }
+                blocks, order, stop_reason = {}, [], None
+                async with hc.stream(
+                    "POST",
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": settings.ANTHROPIC_API_KEY,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json=body,
+                ) as resp:
+                    if resp.status_code != 200:
                         detail = ""
-                    return JSONResponse({"error": f"AI error ({resp.status_code}): {detail}"}, 502)
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if not data or data == "[DONE]":
-                        continue
-                    try:
-                        evt = _json.loads(data)
-                    except Exception:
-                        continue
-                    if evt.get("type") == "content_block_delta":
-                        delta = evt.get("delta") or {}
-                        if delta.get("type") == "text_delta":
-                            text_parts.append(delta.get("text", ""))
+                        try:
+                            err = _json.loads(await resp.aread())
+                            detail = err.get("error", {}).get("message", "")
+                        except Exception:
+                            detail = ""
+                        return JSONResponse({"error": f"AI error ({resp.status_code}): {detail}"}, 502)
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if not data or data == "[DONE]":
+                            continue
+                        try:
+                            evt = _json.loads(data)
+                        except Exception:
+                            continue
+                        et = evt.get("type")
+                        if et == "content_block_start":
+                            idx = evt.get("index")
+                            cb = evt.get("content_block") or {}
+                            blocks[idx] = {"type": cb.get("type"), "text": "", "json": "",
+                                           "id": cb.get("id"), "name": cb.get("name")}
+                            order.append(idx)
+                        elif et == "content_block_delta":
+                            blk = blocks.get(evt.get("index"))
+                            if not blk:
+                                continue
+                            d = evt.get("delta") or {}
+                            if d.get("type") == "text_delta":
+                                blk["text"] += d.get("text", "")
+                            elif d.get("type") == "input_json_delta":
+                                blk["json"] += d.get("partial_json", "")
+                        elif et == "message_delta":
+                            stop_reason = ((evt.get("delta") or {}).get("stop_reason")) or stop_reason
+
+                assistant_content, tool_uses, text_this = [], [], ""
+                for idx in order:
+                    blk = blocks[idx]
+                    if blk["type"] == "text":
+                        assistant_content.append({"type": "text", "text": blk["text"]})
+                        text_this += blk["text"]
+                    elif blk["type"] == "tool_use":
+                        try:
+                            inp = _json.loads(blk["json"] or "{}")
+                        except Exception:
+                            inp = {}
+                        assistant_content.append({"type": "tool_use", "id": blk["id"],
+                                                  "name": blk["name"], "input": inp})
+                        tool_uses.append({"id": blk["id"], "input": inp})
+
+                if stop_reason == "tool_use" and tool_uses:
+                    messages.append({"role": "assistant", "content": assistant_content})
+                    results = []
+                    for tu in tool_uses:
+                        out = _biz_tool(tu["input"].get("action", ""), tu["input"].get("arg", ""))
+                        results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": out})
+                    messages.append({"role": "user", "content": results})
+                    continue
+                text = text_this.strip()
+                break
     except Exception as e:
         return JSONResponse({"error": f"Could not reach the AI service: {e}"}, 502)
-    text = "".join(text_parts).strip()
     if not text:
         return JSONResponse({"error": "The AI returned an empty response — please try again."}, 502)
 
