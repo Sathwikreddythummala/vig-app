@@ -3,6 +3,49 @@
 {% block page_title %}Daily Standup{% endblock %}
 {% block content %}
 
+<style>
+  #meetTranscript::-webkit-scrollbar{width:8px}
+  #meetTranscript::-webkit-scrollbar-thumb{background:rgba(255,193,7,.45);border-radius:8px}
+  .meet-dot{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:#7E57C2;animation:meetBlink 1.2s infinite ease-in-out both}
+  .meet-dot:nth-child(2){animation-delay:.2s}
+  .meet-dot:nth-child(3){animation-delay:.4s}
+  @keyframes meetBlink{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-4px)}}
+  #meetComposer{border-radius:30px;border:1px solid rgba(255,193,7,.55);background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.06);overflow:hidden}
+  #meetComposer .form-control{border:0;background:transparent;box-shadow:none!important;padding-left:18px}
+  #meetComposer .btn{border:0;border-radius:0}
+  #btnMeetSend{border-radius:0 30px 30px 0;width:52px}
+
+  /* --- virtual meeting stage --- */
+  #meetStage{animation:fadeIn .3s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .meet-stage{position:relative;text-align:center;padding:30px 14px 18px;border-radius:18px;margin-bottom:14px;
+       background:radial-gradient(circle at 50% 22%,#2f2650 0%,#1b1730 72%);color:#fff;overflow:hidden}
+  .meet-live{position:absolute;top:12px;left:14px;display:flex;align-items:center;gap:6px;font-size:.72rem;font-weight:700;letter-spacing:.6px}
+  .meet-live .dot{width:9px;height:9px;border-radius:50%;background:#ff5252;animation:liveBlink 1.4s infinite}
+  @keyframes liveBlink{0%,100%{opacity:1}50%{opacity:.2}}
+  .meet-timer{position:absolute;top:11px;right:14px;font-size:.8rem;font-weight:600;color:#cfc6ea;font-variant-numeric:tabular-nums}
+  .host-tile{position:relative;width:122px;height:122px;margin:4px auto 0}
+  .host-ring{position:absolute;inset:0;border-radius:50%;border:3px solid rgba(255,255,255,.16)}
+  .host-ring.r2{inset:-9px;opacity:0;animation-delay:.5s}
+  .host-av{position:absolute;inset:9px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+       font-size:50px;background:linear-gradient(135deg,#FFD54F,#FFC107);color:#3E2723;
+       box-shadow:0 8px 24px rgba(0,0,0,.35);transition:transform .2s}
+  .host-tile.speaking .host-ring,.host-tile.speaking .host-ring.r2{animation:hostRing 1.4s infinite;border-color:#FFC107}
+  .host-tile.listening .host-ring,.host-tile.listening .host-ring.r2{animation:hostRing 1.4s infinite;border-color:#4CAF50}
+  .host-tile.speaking .host-av,.host-tile.listening .host-av{transform:scale(1.05)}
+  .host-tile.thinking .host-av{opacity:.7}
+  @keyframes hostRing{0%{transform:scale(1);opacity:.8}80%{transform:scale(1.35);opacity:0}100%{opacity:0}}
+  #meetStatus.state{margin-top:12px;font-size:.9rem;color:#e7e0ff;min-height:22px}
+  .meet-controls{display:flex;justify-content:center;align-items:flex-start;gap:26px;margin-top:14px}
+  .ctrl-btn{width:56px;height:56px;border-radius:50%;border:0;color:#fff;font-size:1.3rem;cursor:pointer;
+       box-shadow:0 4px 12px rgba(0,0,0,.2);transition:transform .12s,box-shadow .2s}
+  .ctrl-btn:active{transform:scale(.92)}
+  .ctrl-btn.mic{background:linear-gradient(135deg,#FFD54F,#FFC107);color:#3E2723}
+  .ctrl-btn.mic.on{background:linear-gradient(135deg,#43A047,#2E7D32);color:#fff;box-shadow:0 0 0 6px rgba(67,160,71,.25)}
+  .ctrl-btn.end{background:linear-gradient(135deg,#e53935,#c62828)}
+  .ctrl-lbl{display:block;font-size:.66rem;color:#8a84a8;margin-top:5px}
+</style>
+
 <!-- Date selector -->
 <div class="glass-card mb-4 animate-in">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -47,19 +90,64 @@
 <!-- Voice standup meeting -->
 <div class="glass-card mb-3 animate-in" style="animation-delay:0.22s">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h5 class="fw-bold mb-0"><i class="bi bi-mic-fill text-warning me-1"></i> Standup Meeting</h5>
-        <div class="d-flex gap-2">
-            <button class="btn btn-warning btn-sm" id="btnStart" onclick="startMeeting()"><i class="bi bi-play-fill"></i> Start meeting</button>
-            <button class="btn btn-outline-danger btn-sm" id="btnStop" onclick="stopMeeting()" style="display:none"><i class="bi bi-stop-fill"></i> Stop</button>
-            <button class="btn btn-outline-light btn-sm" id="btnWrap" onclick="wrapMeeting()" style="display:none">Finish &amp; save</button>
+        <h5 class="fw-bold mb-0"><i class="bi bi-camera-video-fill text-warning me-1"></i> Standup Meeting</h5>
+        <button class="btn btn-warning btn-sm" id="btnStart" onclick="startMeeting()"><i class="bi bi-camera-video-fill"></i> Start meeting</button>
+    </div>
+
+    <div id="meetIntro" class="small text-muted">Start the meeting and your standup host joins the call — it greets you, walks through today's numbers, and saves the summary. It talks; answer out loud or type. (Voice works best in Chrome / Edge; allow the mic when asked.)</div>
+
+    <div id="meetStage" style="display:none">
+        <div class="meet-stage">
+            <div class="meet-live" id="meetLive"><span class="dot"></span> LIVE</div>
+            <div class="meet-timer" id="meetTimer">00:00</div>
+            <div class="host-tile" id="hostTile">
+                <div class="host-ring"></div>
+                <div class="host-ring r2"></div>
+                <div class="host-av"><i class="bi bi-person-video3"></i></div>
+            </div>
+            <div class="fw-bold mt-2" style="font-size:.98rem">Standup Host</div>
+            <div id="meetStatus" class="state">connecting…</div>
+        </div>
+
+        <div id="meetTranscript" style="max-height:360px;min-height:120px;overflow-y:auto;padding:16px;border-radius:18px;background:linear-gradient(180deg,#FFFDF5,#FFF6DC);border:1px solid rgba(255,193,7,.3);"></div>
+
+        <div id="meetTypeRow" class="mt-2" style="display:none">
+            <div id="meetComposer" class="d-flex align-items-center">
+                <input type="text" class="form-control" id="meetInput" placeholder="Type your answer…" autocomplete="off">
+                <button class="btn btn-warning" id="btnMeetSend" onclick="sendTyped()" title="Send"><i class="bi bi-send-fill"></i></button>
+            </div>
+        </div>
+
+        <div class="meet-controls">
+            <div class="text-center">
+                <button class="ctrl-btn mic" id="btnSpeak" onclick="listen()" title="Speak"><i class="bi bi-mic-fill"></i></button>
+                <span class="ctrl-lbl">Speak</span>
+            </div>
+            <div class="text-center">
+                <button class="ctrl-btn end" id="btnWrap" onclick="wrapMeeting()" title="Finish &amp; save"><i class="bi bi-telephone-x-fill"></i></button>
+                <span class="ctrl-lbl">End &amp; save</span>
+            </div>
+        </div>
+        <div class="text-center mt-2">
+            <button class="btn btn-link btn-sm text-muted p-0" id="btnStop" onclick="stopMeeting()" style="display:none;font-size:.78rem">leave without saving</button>
         </div>
     </div>
-    <div id="meetStatus" class="small text-muted mb-2">Tap <b>Start meeting</b> and it will talk you through today's standup — it speaks, you answer out loud. (Voice works best in Chrome / Edge; allow the microphone when asked. You can also type.)</div>
-    <div id="meetTranscript" class="mb-2" style="max-height:320px;overflow-y:auto;display:none"></div>
-    <div id="meetTypeRow" class="input-group" style="display:none">
-        <input type="text" class="form-control glass-input" id="meetInput" placeholder="Type your answer and press Enter…">
-        <button class="btn btn-warning" onclick="sendTyped()">Send</button>
-        <button class="btn btn-outline-warning" id="btnSpeak" onclick="listen()" title="Speak your answer"><i class="bi bi-mic"></i></button>
+</div>
+
+<!-- To-do / action items the standup is tracking -->
+<div class="glass-card mb-3 animate-in" style="animation-delay:0.24s">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h5 class="fw-bold mb-0"><i class="bi bi-list-check text-warning me-1"></i> Action Items
+            <span id="todoCount" class="badge bg-warning text-dark ms-1" style="display:none"></span></h5>
+        <div class="d-flex gap-2">
+            <input type="text" class="form-control glass-input form-control-sm" id="todoAddInput" placeholder="Add a to-do…" style="width:210px" autocomplete="off">
+            <button class="btn btn-warning btn-sm" onclick="addTodo()" title="Add"><i class="bi bi-plus-lg"></i></button>
+        </div>
+    </div>
+    <div id="todoOpen"><div class="text-muted small">Loading…</div></div>
+    <div id="todoDoneWrap" style="display:none">
+        <div class="small text-muted mt-3 mb-1 fw-semibold">Recently closed</div>
+        <div id="todoDone"></div>
     </div>
 </div>
 
@@ -219,75 +307,144 @@ async function loadHistory(){
 // ---------------- Voice standup meeting ----------------
 let meetMsgs = [];
 let meetActive = false;
+let meetBusy = false;      // a reply is in flight — block a second concurrent turn
 let recog = null;
+let recogStop = null;      // intentionally stop the live recognizer (set by listen())
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const TTS = ('speechSynthesis' in window);
 
 function meetStatus(html){ document.getElementById('meetStatus').innerHTML = html; }
+function meetAvatar(me){
+    const av = document.createElement('div');
+    av.style.cssText = 'flex:0 0 34px;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;'
+        + 'justify-content:center;font-size:16px;box-shadow:0 1px 3px rgba(0,0,0,.18);'
+        + (me ? 'background:linear-gradient(135deg,#FFD54F,#FFC107);color:#3E2723;'
+              : 'background:linear-gradient(135deg,#7E57C2,#5E35B1);color:#fff;');
+    av.innerHTML = me ? '<i class="bi bi-person-fill"></i>' : '<i class="bi bi-robot"></i>';
+    return av;
+}
 function meetBubble(role, text){
     const t = document.getElementById('meetTranscript');
     const me = role === 'user';
     const row = document.createElement('div');
-    row.style.cssText = 'margin:6px 0;display:flex;' + (me ? 'justify-content:flex-end' : 'justify-content:flex-start');
+    row.style.cssText = 'margin:12px 0;display:flex;gap:9px;align-items:flex-end;'
+        + (me ? 'flex-direction:row-reverse' : 'flex-direction:row');
     const bub = document.createElement('div');
-    bub.style.cssText = 'max-width:82%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.35;' +
-        (me ? 'background:#ffc107;color:#000' : 'background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18)');
+    bub.style.cssText = 'max-width:76%;padding:10px 14px;white-space:pre-wrap;line-height:1.42;font-size:.94rem;'
+        + 'box-shadow:0 1px 4px rgba(0,0,0,.08);'
+        + (me ? 'background:linear-gradient(135deg,#FFD54F,#FFC107);color:#3E2723;border-radius:16px 16px 4px 16px;'
+              : 'background:#fff;color:#3E2723;border:1px solid rgba(0,0,0,.06);border-radius:16px 16px 16px 4px;');
     bub.textContent = text;
-    row.appendChild(bub); t.appendChild(row); t.scrollTop = t.scrollHeight;
+    row.appendChild(meetAvatar(me)); row.appendChild(bub);
+    t.appendChild(row); t.scrollTop = t.scrollHeight;
 }
+function meetTyping(on){
+    const t = document.getElementById('meetTranscript');
+    let el = document.getElementById('meetTypingRow');
+    if (on){
+        if (el) { t.scrollTop = t.scrollHeight; return; }
+        el = document.createElement('div');
+        el.id = 'meetTypingRow';
+        el.style.cssText = 'margin:12px 0;display:flex;gap:9px;align-items:flex-end;';
+        el.appendChild(meetAvatar(false));
+        const bub = document.createElement('div');
+        bub.style.cssText = 'background:#fff;border:1px solid rgba(0,0,0,.06);border-radius:16px 16px 16px 4px;'
+            + 'padding:13px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);';
+        bub.innerHTML = '<span class="meet-dot"></span><span class="meet-dot"></span><span class="meet-dot"></span>';
+        el.appendChild(bub);
+        t.appendChild(el); t.scrollTop = t.scrollHeight;
+    } else if (el){ el.remove(); }
+}
+
+// Host avatar state: '', 'speaking', 'listening', 'thinking'
+function meetFace(state){
+    const tile = document.getElementById('hostTile');
+    if (tile) tile.className = 'host-tile' + (state ? ' ' + state : '');
+}
+function micOn(on){
+    const m = document.getElementById('btnSpeak');
+    if (m) m.classList.toggle('on', !!on);
+}
+let meetTimerInt = null, meetT0 = 0;
+function meetTimerStart(){
+    meetT0 = Date.now();
+    const el = document.getElementById('meetTimer');
+    const tick = () => { const s = Math.floor((Date.now() - meetT0) / 1000);
+        el.textContent = String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); };
+    tick(); if (meetTimerInt) clearInterval(meetTimerInt); meetTimerInt = setInterval(tick, 1000);
+}
+function meetTimerStop(){ if (meetTimerInt){ clearInterval(meetTimerInt); meetTimerInt = null; } }
 
 function startMeeting(){
     meetMsgs = []; meetActive = true;
-    const t = document.getElementById('meetTranscript');
-    t.innerHTML = ''; t.style.display = 'block';
+    document.getElementById('meetTranscript').innerHTML = '';
+    document.getElementById('meetIntro').style.display = 'none';
+    document.getElementById('meetStage').style.display = 'block';
+    document.getElementById('meetLive').style.display = '';
     document.getElementById('btnStart').style.display = 'none';
     document.getElementById('btnStop').style.display = '';
-    document.getElementById('btnWrap').style.display = '';
-    document.getElementById('meetTypeRow').style.display = 'flex';
+    document.getElementById('meetTypeRow').style.display = 'block';
+    meetFace('thinking');
+    meetTimerStart();
     turn();
 }
 
 function stopMeeting(){
-    meetActive = false;
-    try { if (recog) recog.abort(); } catch(e){}
+    meetActive = false; meetBusy = false;
+    if (recogStop) recogStop(); else { try { if (recog) recog.abort(); } catch(e){} }
     if (TTS) window.speechSynthesis.cancel();
+    meetTimerStop(); micOn(false); meetFace('');
+    document.getElementById('meetLive').style.display = 'none';
     document.getElementById('btnStart').style.display = '';
-    document.getElementById('btnStart').innerHTML = '<i class="bi bi-play-fill"></i> Start again';
+    document.getElementById('btnStart').innerHTML = '<i class="bi bi-camera-video-fill"></i> Start again';
     document.getElementById('btnStop').style.display = 'none';
-    document.getElementById('btnWrap').style.display = 'none';
-    meetStatus('Meeting stopped.');
+    meetStatus('Meeting ended.');
 }
 
 function wrapMeeting(){
-    if (!meetActive) return;
+    if (!meetActive || meetBusy) return;
     meetMsgs.push({ role:'user', content:"That's all for today — please wrap up and save the standup." });
     meetBubble('user', "That's all for today — wrap up & save.");
     turn();
 }
 
 async function turn(){
-    meetStatus('<span class="text-warning">● thinking…</span>');
-    try { if (recog) recog.abort(); } catch(e){}
+    if (meetBusy) return;          // a reply is already in flight — ignore re-entry (Bug 2)
+    meetBusy = true;
+    meetStatus('<span style="opacity:.85">💭 thinking…</span>');
+    meetFace('thinking'); micOn(false);
+    meetTyping(true);
+    if (recogStop) recogStop();    // stop the mic *intentionally* so it doesn't auto-restart (Bug 1)
     let j;
+    const ctrl = new AbortController();
+    const killer = setTimeout(() => ctrl.abort(), 150000);   // never leave the meeting stuck on "thinking…"
     try {
         const r = await fetch('/api/standup/meeting', {
             method:'POST', headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ date: getDate(), messages: meetMsgs })
+            body: JSON.stringify({ date: getDate(), messages: meetMsgs }),
+            signal: ctrl.signal
         });
         j = await r.json();
-    } catch(e){ meetStatus('Network error — try again.'); return; }
-    if (j.error){ meetStatus('Error: ' + esc(j.error)); return; }
+    } catch(e){
+        meetFace('');              // don't leave the host stuck dimmed on "thinking" (Bug 3)
+        meetStatus(ctrl.signal.aborted
+            ? 'That took too long — tap <i class="bi bi-mic"></i> or type to try again.'
+            : 'Network error — tap <i class="bi bi-mic"></i> or type to try again.');
+        return;
+    } finally { clearTimeout(killer); meetTyping(false); meetBusy = false; }
+    if (j.error){ meetFace(''); meetStatus('Error: ' + esc(j.error)); return; }
     const reply = j.reply || '';
     if (reply){ meetMsgs.push({ role:'assistant', content: reply }); meetBubble('assistant', reply); }
     if (j.done){
         meetActive = false;
+        meetTimerStop(); micOn(false);
+        document.getElementById('meetLive').style.display = 'none';
         document.getElementById('btnStop').style.display = 'none';
-        document.getElementById('btnWrap').style.display = 'none';
         document.getElementById('btnStart').style.display = '';
         document.getElementById('btnStart').innerHTML = '<i class="bi bi-arrow-repeat"></i> New meeting';
         speak(reply, () => {
             meetStatus(j.saved ? '✓ Standup saved to today\'s log.' : 'Meeting ended.');
-            loadToday(); loadHistory();
+            loadToday(); loadHistory(); loadTasks();
         });
         return;
     }
@@ -315,9 +472,10 @@ function speak(text, after){
     const clean = text.replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
     // split into sentences so long replies don't stall (Chrome bug) and sound natural
     const parts = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
-    meetStatus('<span class="text-info">🔊 speaking… (tap Stop to interrupt)</span>');
+    meetStatus('🔊 speaking…');
+    meetFace('speaking');
     let i = 0, done = false;
-    const finish = () => { if (done) return; done = true; if (after) after(); };
+    const finish = () => { if (done) return; done = true; meetFace(''); if (after) after(); };
     const next = () => {
         if (!meetActive && after === null) return;
         if (i >= parts.length){ finish(); return; }
@@ -344,17 +502,24 @@ function listen(){
     }
     recog = new SR();
     recog.lang = 'en-IN'; recog.interimResults = true; recog.maxAlternatives = 1; recog.continuous = true;
-    let finalText = '', submitted = false, silence = null;
-    const SILENCE_MS = 3200;   // wait this long after you stop talking before replying
-    meetStatus('<span class="text-success">🎤 listening… take your time, I\'ll wait</span>');
+    let finalText = '', lastInterim = '', submitted = false, silence = null, stopping = false, restarts = 0;
+    const SILENCE_MS = 4500;    // wait this long after you stop talking before replying (room to think mid-sentence)
+    const MAX_RESTARTS = 15;    // keep the mic alive across the browser's own auto-stops
+    const pending = () => (finalText + ' ' + lastInterim).trim();   // include not-yet-final words
+    const self = recog;
+    // Let turn() stop THIS recognizer deliberately, so onend doesn't auto-restart it mid-turn (Bug 1)
+    recogStop = () => { stopping = true; micOn(false); try { self.stop(); } catch(e){} };
+    meetStatus('<span style="color:#9fe6a0">🎤 listening… take your time</span>');
+    meetFace('listening'); micOn(true);
     const submit = () => {
         if (submitted || !meetActive) return;
-        submitted = true;
+        submitted = true; stopping = true;
         if (silence) clearTimeout(silence);
         try { recog.stop(); } catch(e){}
-        const said = finalText.trim();
+        micOn(false);
+        const said = pending();
         if (said){ meetMsgs.push({ role:'user', content: said }); meetBubble('user', said); turn(); }
-        else { meetStatus('Didn\'t catch that — tap <i class="bi bi-mic"></i> or type your answer.'); }
+        else { meetFace(''); meetStatus('Didn\'t catch that — tap <i class="bi bi-mic"></i> or type your answer.'); }
     };
     recog.onresult = (ev) => {
         let interim = '';
@@ -363,23 +528,36 @@ function listen(){
             if (r.isFinal) finalText += r[0].transcript + ' ';
             else interim += r[0].transcript;
         }
-        const shown = (finalText + interim).trim();
+        lastInterim = interim;
+        const shown = pending();
         meetStatus('<span class="text-success">🎤 ' + esc(shown || 'listening…') + '</span>');
         if (silence) clearTimeout(silence);
-        silence = setTimeout(submit, SILENCE_MS);   // only reply after you've paused
+        silence = setTimeout(submit, SILENCE_MS);   // only reply after you've truly paused
     };
     recog.onerror = (ev) => {
-        if (ev.error === 'no-speech'){ meetStatus('Still here — tap <i class="bi bi-mic"></i> when ready, or type.'); }
-        else if (ev.error !== 'aborted'){ meetStatus('Mic issue (' + esc(ev.error) + ') — type your answer below.'); document.getElementById('meetInput').focus(); }
+        if (ev.error === 'no-speech' || ev.error === 'aborted') return;   // onend will keep the mic alive / we stopped it
+        stopping = true; micOn(false); meetFace('');
+        meetStatus('Mic issue (' + esc(ev.error) + ') — type your answer below.');
+        document.getElementById('meetInput').focus();
     };
-    recog.onend = () => { if (meetActive && !submitted && finalText.trim()) submit(); };
+    recog.onend = () => {
+        // The browser ends the recognizer on its own after a pause, or on long input (common on Android).
+        // If the user genuinely paused, the silence timer already called submit(). Otherwise keep listening
+        // so a long sentence isn't cut off or left stuck on "listening…".
+        if (submitted || stopping || !meetActive) return;
+        if (restarts++ < MAX_RESTARTS){
+            setTimeout(() => { if (!submitted && !stopping && meetActive){ try { self.start(); } catch(e){ submit(); } } }, 200);
+            return;
+        }
+        submit();   // stop restarting — send whatever we captured
+    };
     try { recog.start(); } catch(e){ meetStatus('Could not start mic — type your answer below.'); }
 }
 
 function sendTyped(){
     const el = document.getElementById('meetInput');
     const v = (el.value||'').trim();
-    if (!v || !meetActive) return;
+    if (!v || !meetActive || meetBusy) return;   // keep the text if a reply is still in flight
     el.value = '';
     meetMsgs.push({ role:'user', content: v }); meetBubble('user', v);
     turn();
@@ -391,9 +569,79 @@ document.addEventListener('DOMContentLoaded', function(){
 
 function loadAll(){ loadBrief(); loadToday(); }
 
+// --- To-do / action items -------------------------------------------------
+const CAT_ICON = { collection:'bi-cash-coin', growth:'bi-graph-up-arrow', ops:'bi-truck' };
+async function loadTasks(){
+    let d;
+    try { const r = await fetch('/api/standup/tasks'); d = await r.json(); }
+    catch(e){ return; }
+    const openEl = document.getElementById('todoOpen');
+    const doneEl = document.getElementById('todoDone');
+    const badge = document.getElementById('todoCount');
+    const open = d.open || [], done = d.done || [];
+    if (open.length){
+        badge.style.display = ''; badge.textContent = open.length + (d.counts && d.counts.slipped ? ' · ' + d.counts.slipped + ' slipped' : '');
+    } else { badge.style.display = 'none'; }
+    openEl.innerHTML = open.length ? open.map(t => todoRow(t, false)).join('')
+        : '<div class="text-muted small">No open action items. Run a standup and the host will set a few. ✅</div>';
+    document.getElementById('todoDoneWrap').style.display = done.length ? 'block' : 'none';
+    doneEl.innerHTML = done.map(t => todoRow(t, true)).join('');
+}
+function todoRow(t, isDone){
+    const slipped = (t.Status||'').toLowerCase() === 'slipped';
+    const age = t._age || 0;
+    const cat = (t.Category||'').toLowerCase();
+    const icon = CAT_ICON[cat] || 'bi-dot';
+    const left = isDone ? '#43A047' : (slipped ? '#e53935' : '#FFC107');
+    const bg = isDone ? 'rgba(67,160,71,.07)' : (slipped ? 'rgba(229,57,53,.07)' : 'rgba(255,193,7,.08)');
+    let meta = '';
+    if (!isDone){
+        if (slipped) meta += '<span class="badge bg-danger ms-1" style="font-size:.6rem">slipped</span>';
+        if (age > 0) meta += ' <span class="text-muted" style="font-size:.72rem">' + age + 'd old</span>';
+    } else {
+        meta += '<span class="badge bg-success ms-1" style="font-size:.6rem">done</span>';
+    }
+    const outcome = (t.Outcome||'').trim();
+    const id = esc(t.TaskID||'');
+    const actions = isDone
+        ? '<button class="btn btn-sm btn-link text-muted p-0 ms-2" title="Reopen" onclick="setTodo(\''+id+'\',\'open\')"><i class="bi bi-arrow-counterclockwise"></i></button>'
+        : '<button class="btn btn-sm btn-link text-success p-0 ms-2" title="Done" onclick="setTodo(\''+id+'\',\'done\')"><i class="bi bi-check-lg"></i></button>'
+          + '<button class="btn btn-sm btn-link text-danger p-0 ms-1" title="Mark slipped" onclick="setTodo(\''+id+'\',\'slipped\')"><i class="bi bi-exclamation-lg"></i></button>'
+          + '<button class="btn btn-sm btn-link text-muted p-0 ms-1" title="Delete" onclick="delTodo(\''+id+'\')"><i class="bi bi-trash"></i></button>';
+    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;margin-bottom:6px;border-left:3px solid '+left+';background:'+bg+';border-radius:8px">'
+        + '<i class="bi '+icon+'" style="margin-top:2px;color:'+left+'"></i>'
+        + '<div style="flex:1;min-width:0">'
+        + '<div style="font-size:.9rem;'+(isDone?'text-decoration:line-through;opacity:.75':'')+'">'+esc(t.Task||'')+meta+'</div>'
+        + (outcome ? '<div class="text-muted" style="font-size:.76rem">↳ '+esc(outcome)+'</div>' : '')
+        + '</div>'
+        + '<div style="white-space:nowrap">'+actions+'</div></div>';
+}
+async function addTodo(){
+    const el = document.getElementById('todoAddInput');
+    const v = (el.value||'').trim();
+    if (!v) return;
+    el.value = '';
+    await fetch('/api/standup/tasks/add', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ task: v, date: getDate() }) });
+    loadTasks();
+}
+async function setTodo(id, status){
+    let outcome;
+    if (status === 'done'){ outcome = prompt('What was the outcome? (optional)') || ''; }
+    await fetch('/api/standup/tasks/update', { method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(outcome !== undefined ? { id, status, outcome } : { id, status }) });
+    loadTasks();
+}
+async function delTodo(id){
+    if (!confirm('Delete this to-do?')) return;
+    await fetch('/api/standup/tasks/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id }) });
+    loadTasks();
+}
+document.getElementById('todoAddInput').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); addTodo(); } });
+
 document.addEventListener('DOMContentLoaded', function(){
     goToday();
     loadHistory();
+    loadTasks();
 });
 </script>
 {% endblock %}

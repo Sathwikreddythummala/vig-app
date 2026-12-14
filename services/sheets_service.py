@@ -137,6 +137,13 @@ SHEET_HEADERS = {
         "Wins", "Blockers", "FollowUps", "Notes", "AgentBrief",
         "CreatedBy", "CreatedDate", "UpdatedDate",
     ],
+    # Action items the owner commits to during a standup. Future standups review
+    # each OPEN task — what was done, the outcome — and the host holds the owner
+    # accountable. Status: open | done | slipped. One row per task.
+    "StandupTasks": [
+        "TaskID", "Date", "Task", "Category", "Owner", "Status", "Outcome",
+        "ReviewedDate", "CreatedDate", "UpdatedDate",
+    ],
 }
 
 

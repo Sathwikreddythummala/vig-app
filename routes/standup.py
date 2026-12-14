@@ -22,7 +22,7 @@ from collections import defaultdict
 from config import settings
 from services.sheets_service import (
     get_all_records, build_row, append_row, update_row,
-    gen_id, now_str, add_audit_log,
+    find_row_by_id, delete_row, gen_id, now_str, add_audit_log,
 )
 from utils.templates import templates
 
@@ -225,11 +225,20 @@ def _meeting_context(day):
 
     notes = [n for n in get_all_records("StandupNotes") if str(n.get("Date", ""))[:10] < day]
     notes.sort(key=lambda n: str(n.get("Date", "")), reverse=True)
+
+    # Open to-dos from earlier standups (incl. today if re-run) that must be chased.
+    tasks = get_all_records("StandupTasks")
+    open_tasks = [t for t in tasks
+                  if str(t.get("Status", "")).lower() in ("", "open", "slipped")
+                  and str(t.get("Date", ""))[:10] <= day]
+    open_tasks.sort(key=lambda t: str(t.get("Date", "")))   # stalest first
+
     return {
         "last_month": last_month,
         "cred_last": cred_last,
         "billed_last": billed_last,
         "past": notes[:5],
+        "open_tasks": open_tasks,
     }
 
 
@@ -263,6 +272,33 @@ def _build_meeting_system(b, ctx):
         if fu or bl:
             past_lines.append("  - " + seg)
     past_txt = "\n".join(past_lines) or "  - (no earlier standups yet — this is an early one)"
+
+    # Open to-dos the owner committed to before — the host must chase each one.
+    try:
+        today_d = datetime.strptime(b["date"], "%Y-%m-%d")
+    except Exception:
+        today_d = now
+    task_lines = []
+    for t in ctx.get("open_tasks", [])[:12]:
+        tid = str(t.get("TaskID", "")).strip()
+        dte = str(t.get("Date", ""))[:10]
+        cat = (t.get("Category", "") or "").strip()
+        txt = (t.get("Task", "") or "").strip()
+        slipped = str(t.get("Status", "")).lower() == "slipped"
+        try:
+            age = (today_d - datetime.strptime(dte, "%Y-%m-%d")).days
+        except Exception:
+            age = None
+        tag = []
+        if cat:
+            tag.append(cat)
+        if age and age > 0:
+            tag.append(f"{age}d old")
+        if slipped:
+            tag.append("ALREADY SLIPPED ONCE")
+        tagtxt = (" (" + ", ".join(tag) + ")") if tag else ""
+        task_lines.append(f"  - [{tid}]{tagtxt} {txt}")
+    tasks_txt = "\n".join(task_lines) or "  - (no open to-dos yet — you'll set the first ones today)"
 
     return (
         "You ARE the business partner of the person who owns VIGNESHWARA ENTERPRISES, a Hyderabad "
@@ -300,19 +336,35 @@ def _build_meeting_system(b, ctx):
         f"WHO OWES THE MOST: {td}.\n"
         f"OVERDUE BILLS: {ov}.\n"
         f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
-        "FLOW: open warm (maybe reference a trend, a good payer, or a past follow-up) -> one quick "
-        "money check -> then spend the real time on growth and operations, bouncing ideas back and "
-        "forth -> after about 5-6 exchanges wrap up with 2-3 concrete things to do today (mix of "
-        "collection and growth), then a short warm sign-off.\n\n"
+        f"OPEN TO-DOS FROM BEFORE (you MUST review every one of these today):\n{tasks_txt}\n\n"
+        "ACCOUNTABILITY - be a STRICT managing partner on these to-dos:\n"
+        "- Right after the quick money check, go through each open to-do above, ONE at a time. Ask "
+        "plainly what they DID about it and what the actual OUTCOME was - the result, not the effort.\n"
+        "- If it's genuinely done with a real result: acknowledge it in a line and move on.\n"
+        "- If it wasn't done, was only half-done, the answer is vague, or they give excuses: do NOT be "
+        "soft. Call it out directly and show you're not happy - 'that was pending last time too', "
+        "'that's not an outcome, what actually happened?', 'this keeps slipping - when exactly will it "
+        "be DONE?'. Push for a specific action and a hard deadline before you let it go.\n"
+        "- A to-do marked ALREADY SLIPPED or several days old gets a sharper push - don't let it keep "
+        "rolling. You're the partner whose money is on the line: be blunt and firm, never rude or "
+        "abusive, but never let a weak outcome slide.\n\n"
+        "FLOW: open warm (reference a trend, a good payer, or a past follow-up) -> one quick money "
+        "check -> REVIEW each open to-do and hold them to account as above -> then spend real time on "
+        "growth and operations, bouncing ideas back and forth -> wrap up by agreeing 2-3 concrete new "
+        "to-dos for next time (mix of collection and growth), then a short sign-off.\n\n"
         "LANGUAGE RULE (STRICT): Speak ONLY in English, Telugu, or Tinglish (Telugu-English mix). "
         "NEVER use Hindi - no Hindi words, no Devanagari, not even common Hindi fillers. If the owner "
         "talks in Tinglish, reply in Tinglish. Match their language; Hindi is never allowed.\n\n"
         "WHEN THE CHECK-IN IS DONE, end your final message with this marker on its own line:\n"
         f"{DONE_MARKER}\n"
         '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
-        '"agent_brief": "2-4 line recap plus today\'s actions"}\n'
-        "Put the owner's points into wins/blockers/followups/notes and the recap + actions into "
-        "agent_brief. Never say the marker out loud or mention it."
+        '"agent_brief": "2-4 line recap plus today\'s actions", '
+        '"task_reviews": [{"id": "the exact [id] from the to-do list", "status": "done|slipped", "outcome": "what actually happened"}], '
+        '"new_tasks": [{"task": "a concrete action", "category": "collection|growth|ops"}]}\n'
+        "task_reviews = your verdict on EACH open to-do you discussed (copy the exact [id]; status "
+        "'done' only if it truly got a result, else 'slipped'). new_tasks = the 2-3 specific to-dos you "
+        "both agreed for next time. Keep every task short and concrete. Put the owner's points into "
+        "wins/blockers/followups/notes and the recap into agent_brief. Never say the marker out loud."
     )
 
 
@@ -353,7 +405,49 @@ def _save_meeting(day, summary):
         vals["CreatedDate"] = now_str()
         append_row("StandupNotes", build_row("StandupNotes", vals))
     add_audit_log("meeting", "Standup", vals["StandupID"], f"Voice standup for {day}", "")
+    _apply_tasks(day, summary)
     return vals["StandupID"]
+
+
+def _norm_task(s):
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
+def _apply_tasks(day, summary):
+    """Update reviewed open to-dos (done/slipped + outcome) and add the new ones."""
+    all_tasks = get_all_records("StandupTasks")
+    by_id = {str(t.get("TaskID", "")).strip(): t for t in all_tasks}
+    open_by_txt = {_norm_task(t.get("Task", "")): t for t in all_tasks
+                   if str(t.get("Status", "")).lower() in ("", "open", "slipped")}
+
+    for rv in (summary.get("task_reviews") or []):
+        if not isinstance(rv, dict):
+            continue
+        tid = str(rv.get("id", "")).strip().strip("[]").strip()
+        status = str(rv.get("status", "")).strip().lower()
+        outcome = (rv.get("outcome", "") or "").strip()
+        t = by_id.get(tid) or open_by_txt.get(_norm_task(rv.get("task", "")))
+        if not t:
+            continue
+        new_status = "done" if status.startswith("done") else ("slipped" if status else t.get("Status", "open"))
+        vals = {**t, "Status": new_status, "Outcome": outcome or t.get("Outcome", ""),
+                "ReviewedDate": day, "UpdatedDate": now_str()}
+        update_row("StandupTasks", t["TaskID"], build_row("StandupTasks", vals))
+
+    for nt in (summary.get("new_tasks") or []):
+        if isinstance(nt, str):
+            task_txt, cat = nt.strip(), ""
+        elif isinstance(nt, dict):
+            task_txt, cat = (nt.get("task", "") or "").strip(), (nt.get("category", "") or "").strip()
+        else:
+            continue
+        if not task_txt:
+            continue
+        tid = gen_id("TASK")
+        vals = {"TaskID": tid, "Date": day, "Task": task_txt, "Category": cat, "Owner": "",
+                "Status": "open", "Outcome": "", "ReviewedDate": "",
+                "CreatedDate": now_str(), "UpdatedDate": now_str()}
+        append_row("StandupTasks", build_row("StandupTasks", vals))
 
 
 @router.post("/api/standup/meeting")
@@ -386,10 +480,18 @@ async def standup_meeting(request: Request):
         "max_tokens": 1200,
         "system": _build_meeting_system(b, ctx),
         "messages": conv,
+        "stream": True,
     }
+    # Stream the reply instead of waiting for one big response. A longer answer
+    # used to stall the whole request past the timeout and freeze the meeting on
+    # "thinking…". With streaming, tokens keep the connection alive and the read
+    # timeout is per-chunk, so a long reply arrives fine.
+    text_parts = []
     try:
-        async with httpx.AsyncClient(timeout=60) as hc:
-            resp = await hc.post(
+        timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
+        async with httpx.AsyncClient(timeout=timeout) as hc:
+            async with hc.stream(
+                "POST",
                 "https://api.anthropic.com/v1/messages",
                 headers={
                     "x-api-key": settings.ANTHROPIC_API_KEY,
@@ -397,21 +499,34 @@ async def standup_meeting(request: Request):
                     "content-type": "application/json",
                 },
                 json=body,
-            )
+            ) as resp:
+                if resp.status_code != 200:
+                    detail = ""
+                    try:
+                        err = _json.loads(await resp.aread())
+                        detail = err.get("error", {}).get("message", "")
+                    except Exception:
+                        detail = ""
+                    return JSONResponse({"error": f"AI error ({resp.status_code}): {detail}"}, 502)
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if not data or data == "[DONE]":
+                        continue
+                    try:
+                        evt = _json.loads(data)
+                    except Exception:
+                        continue
+                    if evt.get("type") == "content_block_delta":
+                        delta = evt.get("delta") or {}
+                        if delta.get("type") == "text_delta":
+                            text_parts.append(delta.get("text", ""))
     except Exception as e:
         return JSONResponse({"error": f"Could not reach the AI service: {e}"}, 502)
-    if resp.status_code != 200:
-        detail = ""
-        try:
-            detail = resp.json().get("error", {}).get("message", "")
-        except Exception:
-            detail = resp.text[:200]
-        return JSONResponse({"error": f"AI error ({resp.status_code}): {detail}"}, 502)
-    try:
-        blocks = resp.json().get("content", [])
-        text = "".join(bl.get("text", "") for bl in blocks if bl.get("type") == "text").strip()
-    except Exception:
-        return JSONResponse({"error": "Unexpected AI response format."}, 502)
+    text = "".join(text_parts).strip()
+    if not text:
+        return JSONResponse({"error": "The AI returned an empty response — please try again."}, 502)
 
     done = False
     saved = False
@@ -449,6 +564,86 @@ async def standup_notes(request: Request, limit: int = 60):
     notes = get_all_records("StandupNotes")
     notes.sort(key=lambda x: str(x.get("Date", "")), reverse=True)
     return {"notes": notes[:limit]}
+
+
+# --- Standup to-dos / action items -----------------------------------------
+@router.get("/api/standup/tasks")
+async def standup_tasks(request: Request):
+    """Open to-dos (oldest first) + the ones recently closed, for the to-do panel."""
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    tasks = get_all_records("StandupTasks")
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+
+    def age_days(t):
+        try:
+            return (datetime.strptime(today, "%Y-%m-%d")
+                    - datetime.strptime(str(t.get("Date", ""))[:10], "%Y-%m-%d")).days
+        except Exception:
+            return 0
+
+    open_t, done_t = [], []
+    for t in tasks:
+        t = dict(t)
+        t["_age"] = age_days(t)
+        if str(t.get("Status", "")).lower() in ("", "open", "slipped"):
+            open_t.append(t)
+        else:
+            done_t.append(t)
+    open_t.sort(key=lambda t: str(t.get("Date", "")))                 # stalest first
+    done_t.sort(key=lambda t: str(t.get("ReviewedDate", "") or t.get("UpdatedDate", "")), reverse=True)
+    return {"open": open_t, "done": done_t[:12],
+            "counts": {"open": len(open_t), "slipped": sum(1 for t in open_t if str(t.get("Status","")).lower() == "slipped")}}
+
+
+@router.post("/api/standup/tasks/add")
+async def standup_task_add(request: Request):
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    data = await request.json()
+    task_txt = (data.get("task", "") or "").strip()
+    if not task_txt:
+        return JSONResponse({"error": "Task text required"}, 400)
+    day = (data.get("date", "") or "").strip() or datetime.now(IST).strftime("%Y-%m-%d")
+    tid = gen_id("TASK")
+    vals = {"TaskID": tid, "Date": day, "Task": task_txt,
+            "Category": (data.get("category", "") or "").strip(), "Owner": "",
+            "Status": "open", "Outcome": "", "ReviewedDate": "",
+            "CreatedDate": now_str(), "UpdatedDate": now_str()}
+    append_row("StandupTasks", build_row("StandupTasks", vals))
+    return {"success": True, "task_id": tid}
+
+
+@router.post("/api/standup/tasks/update")
+async def standup_task_update(request: Request):
+    """Manually set a to-do's status / outcome (done | open | slipped)."""
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    data = await request.json()
+    result = find_row_by_id("StandupTasks", (data.get("id", "") or "").strip())
+    if not result:
+        return JSONResponse({"error": "Task not found"}, 404)
+    _rid, t = result
+    status = (data.get("status", "") or "").strip().lower() or t.get("Status", "open")
+    vals = {**t, "Status": status, "UpdatedDate": now_str()}
+    if "outcome" in data:
+        vals["Outcome"] = (data.get("outcome", "") or "").strip()
+    if status in ("done", "slipped"):
+        vals["ReviewedDate"] = datetime.now(IST).strftime("%Y-%m-%d")
+    update_row("StandupTasks", t["TaskID"], build_row("StandupTasks", vals))
+    return {"success": True}
+
+
+@router.post("/api/standup/tasks/delete")
+async def standup_task_delete(request: Request):
+    if not _user(request):
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    data = await request.json()
+    result = find_row_by_id("StandupTasks", (data.get("id", "") or "").strip())
+    if not result:
+        return JSONResponse({"error": "Task not found"}, 404)
+    delete_row("StandupTasks", result[1]["TaskID"])
+    return {"success": True}
 
 
 @router.post("/api/standup/save")
