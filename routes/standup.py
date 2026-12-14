@@ -147,6 +147,21 @@ def compute_brief(target_date: str = ""):
     billed_month = sum(_f(b.get("TotalAmount")) for b in billing
                        if (str(b.get("PaymentMonth", "")) or str(b.get("InvoiceDate", ""))[:7]) == month_s)
 
+    # Party-wise breakdown of THIS MONTH's collections, so the host can answer
+    # "who paid the money this month?" completely (not just the latest few).
+    bill_vendor = {str(b.get("BillID", "")): (b.get("VendorName", "") or "") for b in billing}
+    month_by_vendor = defaultdict(float)
+    for r in receivables:
+        if str(r.get("ReceiveDate", ""))[:7] == month_s:
+            v = ((r.get("VendorName", "") or "").strip()
+                 or bill_vendor.get(str(r.get("BillID", "")), "").strip()
+                 or "Unknown")
+            month_by_vendor[v] += _f(r.get("Amount"))
+    month_payers = sorted(
+        ({"vendor": k, "amount": round(v, 2)} for k, v in month_by_vendor.items()),
+        key=lambda x: x["amount"], reverse=True,
+    )
+
     # ---- Data-driven standup questions (so the page ASKS, not just a form) ----
     top_overdue_names = ", ".join(x["vendor"] for x in overdue[:2] if x.get("vendor")) \
         or ", ".join(x["vendor"] for x in top_vendors[:2] if x.get("vendor"))
@@ -187,6 +202,7 @@ def compute_brief(target_date: str = ""):
         "overdue": overdue[:15],
         "top_vendors": top_vendors[:8],
         "recent_credits": recent_credits[:15],
+        "month_payers": month_payers,
         "greeting": greeting,
         "questions": questions,
         "field_questions": {
@@ -258,6 +274,7 @@ def _build_meeting_system(b, ctx):
     ov = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("overdue", [])[:4]) or "nothing overdue"
     td = "; ".join(f"{x['vendor']} {_inr(x['balance'])}" for x in b.get("top_vendors", [])[:4]) or "none"
     payers = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("recent_credits", [])[:5]) or "none recently"
+    month_split = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("month_payers", [])) or "none yet this month"
 
     past_lines = []
     for n in ctx.get("past", []):
@@ -332,7 +349,13 @@ def _build_meeting_system(b, ctx):
         f"Outstanding {_inr(b['outstanding_total'])}, of which {_inr(b['overdue_total'])} is overdue.\n"
         f"TREND: last month ({ctx.get('last_month')}) collected {_inr(ctx.get('cred_last', 0))}, "
         f"billed {_inr(ctx.get('billed_last', 0))}.\n"
-        f"WHO'S BEEN PAYING (recent credits): {payers}.\n"
+        f"WHO'S BEEN PAYING (most recent credits): {payers}.\n"
+        f"THIS MONTH'S COLLECTIONS, PARTY-WISE — COMPLETE LIST (adds up to about "
+        f"{_inr(b['credited_month'])}): {month_split}.\n"
+        "IMPORTANT: that party-wise list IS the full breakdown of this month's collections. If the "
+        "owner asks who paid, or for a split of the month's money, READ IT OUT from that list (round "
+        "the figures when speaking) — do NOT say you can't see it or that you only have a few. Only say "
+        "it's not available if that list is genuinely empty.\n"
         f"WHO OWES THE MOST: {td}.\n"
         f"OVERDUE BILLS: {ov}.\n"
         f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
