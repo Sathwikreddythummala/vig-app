@@ -437,9 +437,9 @@
             if (!data.success) { reaskBlurry([0, 1], data.error); return; }
             var t = data.doc_type, d = data.data;
             if (t === 'challan') {
-                var bad = [];
-                if (!(d.dc_no || d.site_name || d.plant_name || d.qty)) bad.push(0);   // challan unreadable
-                if (camShots[1] && !d.out_km) bad.push(1);                             // meter reading unreadable
+                var bad = unclearSlots(data);                                          // photos the scanner couldn't read
+                if (!(d.dc_no || d.site_name || d.plant_name || d.qty) && bad.indexOf(0) < 0) bad.push(0);   // challan unreadable
+                if (camShots[1] && !d.out_km && bad.indexOf(1) < 0) bad.push(1);       // meter reading unreadable
                 if (bad.length) { reaskBlurry(bad); return; }
                 var cpayload = {
                     Date: d.date || todayLocal(), DcNo: d.dc_no || '', PlantName: d.plant_name || '', SiteName: d.site_name || '',
@@ -452,7 +452,9 @@
                     finishCamera();
                 } else { reaskBlurry([0, 1], csdata.error || 'Save failed'); }
             } else {
-                if (!d.amount || parseFloat(d.amount) <= 0) { reaskBlurry([0]); return; }   // receipt amount unreadable
+                var bad = unclearSlots(data);                                          // photos the scanner couldn't read
+                if ((!d.amount || parseFloat(d.amount) <= 0) && bad.indexOf(0) < 0) bad.push(0);   // receipt amount unreadable
+                if (bad.length) { reaskBlurry(bad); return; }
                 var fpayload = {
                     Date: d.date || todayLocal(), Amount: parseFloat(d.amount), Litres: d.litres || '',
                     Kilometre: d.kilometre || '', FuelType: d.fuel_type || 'Diesel', PaymentMode: 'Cash',
@@ -473,16 +475,35 @@
         closeCamera();
         loadMyData();
     }
-    // Keep the clear photo(s); re-ask ONLY the blurry slot(s), naming which one.
+    // Map the scanner's "unclear" photo labels to our slots: document -> Photo 1, odometer -> Photo 2.
+    function unclearSlots(data) {
+        var map = { document: 0, odometer: 1 };
+        var out = [];
+        ((data && data.unclear) || []).forEach(function (x) {
+            var i = map[String(x).toLowerCase()];
+            if (i !== undefined && out.indexOf(i) < 0) out.push(i);
+        });
+        return out;
+    }
+    // A short, specific toast that names exactly which photo was not clear.
+    function blurryToast(slots) {
+        if (slots.length >= 2) return '⚠️ Both photos are not clear — please take them again';
+        if (slots[0] === 1) return '⚠️ Photo 2 (vehicle reading) is not clear — take it again';
+        return '⚠️ Photo 1 (receipt / challan) is not clear — take it again';
+    }
+    // Keep the clear photo(s); re-ask ONLY the blurry slot(s), clearly naming which one.
     function reaskBlurry(slots, errMsg) {
         document.getElementById('camBusy').hidden = true;
         document.getElementById('camShutter').disabled = false;
         document.getElementById('camOverlay').hidden = false;   // keep the capture screen open
+        slots = (slots && slots.length) ? slots.slice() : [0, 1];
+        slots.sort();
         slots.forEach(function(i){ camShots[i] = null; });
         camQueue = slots.slice();
         camActive = camQueue[0];
         camRetry = true;
-        showToast(errMsg || CAM_RETAKE[camActive].en, 'danger');
+        // Name the exact photo(s). A real error message (save/network) is shown as-is when provided.
+        showToast(errMsg || blurryToast(slots), 'danger');
         camRenderPrompt();
     }
     function renderChallans(containerId, entries) {

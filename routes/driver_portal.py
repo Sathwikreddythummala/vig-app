@@ -449,7 +449,10 @@ async def scan_entry(
         '"plant_name": "string or null", "site_name": "string or null", "area": "string or null", "qty": number or null, '
         '"dc_no": "string or null", "invoice_no": "string or null", "out_time": "HH:MM 24h or null", '
         '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, "rate": number or null, '
-        '"amount": number or null, "fuel_station": "string or null"}\n'
+        '"amount": number or null, "fuel_station": "string or null", "unclear": ["document" and/or "odometer"]}\n'
+        "unclear: list EXACTLY the labelled photos that are too blurry, dark, cropped or out of focus to read "
+        "reliably; use [] when every photo is clear enough. Use the photo LABELS shown above: include \"document\" "
+        "if the receipt/challan photo is unreadable, include \"odometer\" if the separate reading photo is unreadable.\n"
         "doc_type: 'challan' when the document is a delivery challan / delivery note for a material or "
         "concrete delivery (has a site/customer, quantity in m3, a DC number); 'diesel' when it is a "
         "fuel/diesel purchase receipt from a petrol bunk (has litres, rate per litre, total amount, bunk name).\n"
@@ -477,6 +480,15 @@ async def scan_entry(
         doc_type = "challan" if (d.get("dc_no") or d.get("site_name") or d.get("qty")) else "diesel"
     odo = _scan_int(d.get("odometer_km"))
 
+    # Which labelled photos the model judged unreadable (so the app can re-ask the RIGHT one).
+    unclear = []
+    raw_unclear = d.get("unclear")
+    if isinstance(raw_unclear, list):
+        for x in raw_unclear:
+            xs = str(x).strip().lower()
+            if xs in ("document", "odometer") and xs not in unclear:
+                unclear.append(xs)
+
     if doc_type == "challan":
         data = {
             "date": d.get("date") or "",
@@ -499,7 +511,7 @@ async def scan_entry(
             "fuel_station": d.get("fuel_station") or "",
             "kilometre": odo,
         }
-    return {"success": True, "doc_type": doc_type, "data": data}
+    return {"success": True, "doc_type": doc_type, "data": data, "unclear": unclear}
 
 
 @router.post("/api/scan")
