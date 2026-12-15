@@ -345,6 +345,16 @@ let recog = null;
 let recogStop = null;      // intentionally stop the live recognizer (set by listen())
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const TTS = ('speechSynthesis' in window);
+const TTS_CLOUD = {{ 'true' if tts_cloud else 'false' }};   // ElevenLabs voice configured on the server?
+let meetAudio = null;      // current ElevenLabs playback (so we can interrupt it)
+let speakGen = 0;          // bumped on every stop — invalidates an interrupted utterance's callback
+
+// Stop whatever the host is currently saying (browser voice or ElevenLabs audio).
+function stopSpeaking(){
+    speakGen++;             // any in-flight speak() will see its generation is stale and not chain on
+    try { if (TTS) window.speechSynthesis.cancel(); } catch(e){}
+    if (meetAudio){ try { meetAudio.onended=null; meetAudio.onerror=null; meetAudio.pause(); } catch(e){} try { meetAudio.src=''; } catch(e){} meetAudio = null; }
+}
 
 function meetStatus(html){ document.getElementById('meetStatus').innerHTML = html; }
 function meetAvatar(me){
@@ -423,7 +433,7 @@ function startMeeting(){
 function stopMeeting(){
     meetActive = false; meetBusy = false;
     if (recogStop) recogStop(); else { try { if (recog) recog.abort(); } catch(e){} }
-    if (TTS) window.speechSynthesis.cancel();
+    stopSpeaking();
     meetTimerStop(); micOn(false); meetFace('');
     document.getElementById('meetLive').style.display = 'none';
     document.getElementById('btnStart').style.display = '';
@@ -508,17 +518,54 @@ function pickVoice(){
 }
 if (TTS){ try { window.speechSynthesis.onvoiceschanged = () => { meetVoice = pickVoice(); }; } catch(e){} }
 
+// Public entry: say the host's line. Uses ElevenLabs when configured, else the
+// browser voice. Either way, after() runs when speaking finishes.
 function speak(text, after){
+    const clean = (text||'').replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
+    if (!clean){ if (after) after(); return; }
+    meetLastSpoken = clean;   // remember it so the mic doesn't answer the host's own voice
+    if (TTS_CLOUD){ speakCloud(clean, after); return; }
+    speakBrowser(clean, after);
+}
+
+// ElevenLabs: fetch natural speech from the server and play it; fall back to the
+// browser voice on any error so the meeting never stalls.
+async function speakCloud(clean, after){
+    stopSpeaking();
+    const myGen = ++speakGen;
+    meetStatus('🔊 speaking… <span style="opacity:.6">(tap the mic to cut in)</span>');
+    meetFace('speaking');
+    let done = false;
+    const finish = () => { if (done) return; done = true; meetFace(''); if (myGen===speakGen && after) after(); };
+    try {
+        const r = await fetch('/api/standup/tts', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({ text: clean })
+        });
+        if (!r.ok) throw new Error('tts ' + r.status);
+        const blob = await r.blob();
+        if (done || myGen!==speakGen) return;    // interrupted while downloading
+        const url = URL.createObjectURL(blob);
+        const a = new Audio(url); meetAudio = a;
+        a.onended = () => { URL.revokeObjectURL(url); if (meetAudio===a) meetAudio=null; finish(); };
+        a.onerror = () => { URL.revokeObjectURL(url); if (meetAudio===a) meetAudio=null; finish(); };
+        await a.play().catch(() => finish());
+    } catch(e){
+        if (!done && myGen===speakGen) speakBrowser(clean, after);   // network/key issue -> browser voice
+    }
+}
+
+function speakBrowser(text, after){
     if (!TTS || !text){ if (after) after(); return; }
     window.speechSynthesis.cancel();
+    const myGen = ++speakGen;
     if (!meetVoice) meetVoice = pickVoice();
-    const clean = text.replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
-    meetLastSpoken = clean;   // remember it so the mic doesn't answer the host's own voice
+    const clean = text;
     const parts = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
     meetStatus('🔊 speaking…');
     meetFace('speaking');
     let i = 0, done = false;
-    const finish = () => { if (done) return; done = true; meetFace(''); if (after) after(); };
+    const finish = () => { if (done) return; done = true; meetFace(''); if (myGen===speakGen && after) after(); };
     const next = () => {
         if (!meetActive && after === null) return;
         if (i >= parts.length){ finish(); return; }
@@ -537,6 +584,7 @@ function speak(text, after){
 
 function listen(){
     if (!meetActive) return;
+    stopSpeaking();   // tapping the mic while the host is talking cuts it off (barge-in)
     if (!SR){
         meetStatus('🎤 Voice input not available in this browser — type your answer below and press Enter.');
         document.getElementById('meetInput').focus();
