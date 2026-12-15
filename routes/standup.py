@@ -299,7 +299,7 @@ def _meeting_context(day):
     # Open to-dos from earlier standups (incl. today if re-run) that must be chased.
     tasks = get_all_records("StandupTasks")
     open_tasks = [t for t in tasks
-                  if str(t.get("Status", "")).lower() in ("", "open", "slipped")
+                  if str(t.get("Status", "")).lower() in ("", "open", "slipped", "progress")
                   and str(t.get("Date", ""))[:10] <= day]
     open_tasks.sort(key=lambda t: str(t.get("Date", "")))   # stalest first
 
@@ -562,7 +562,7 @@ def _apply_tasks(day, summary):
     all_tasks = get_all_records("StandupTasks")
     by_id = {str(t.get("TaskID", "")).strip(): t for t in all_tasks}
     open_by_txt = {_norm_task(t.get("Task", "")): t for t in all_tasks
-                   if str(t.get("Status", "")).lower() in ("", "open", "slipped")}
+                   if str(t.get("Status", "")).lower() in ("", "open", "slipped", "progress")}
 
     for rv in (summary.get("task_reviews") or []):
         if not isinstance(rv, dict):
@@ -1037,7 +1037,7 @@ async def standup_tasks(request: Request):
     for t in tasks:
         t = dict(t)
         t["_age"] = age_days(t)
-        if str(t.get("Status", "")).lower() in ("", "open", "slipped"):
+        if str(t.get("Status", "")).lower() in ("", "open", "slipped", "progress"):
             open_t.append(t)
         else:
             done_t.append(t)
