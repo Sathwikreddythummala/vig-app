@@ -17,3 +17,4 @@ python-dotenv==1.0.1
 aiofiles==24.1.0
 psycopg[binary]==3.3.4
 twilio
+edge-tts==7.4.2

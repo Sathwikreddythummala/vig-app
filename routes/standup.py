@@ -37,16 +37,17 @@ AGENT_KEY = os.getenv("STANDUP_AGENT_KEY", "")
 MEETING_MODEL = os.getenv("STANDUP_MODEL", "claude-sonnet-5-5")
 DONE_MARKER = "<<<DONE>>>"
 
-# --- ElevenLabs voice (optional upgrade over the browser's robotic TTS) -------
-# Set these in the Render env to switch the host's voice to ElevenLabs. When the
-# key is absent the page falls back to the browser's built-in speech, so nothing
-# breaks before it's configured.
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
-# Default = a male voice; override STANDUP_VOICE_ID with an Indian-English male
-# voice id from your ElevenLabs Voice Library once you've picked one.
-ELEVENLABS_VOICE_ID = os.getenv("STANDUP_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
-# flash v2.5 = lowest latency + multilingual (handles Indian English & Tinglish).
-ELEVENLABS_MODEL = os.getenv("STANDUP_VOICE_MODEL", "eleven_flash_v2_5")
+# --- Neural voice via edge-tts (FREE, no API key) ----------------------------
+# Microsoft Edge's online neural voices — natural sounding, no account, no cost.
+# Default is an Indian-English male voice. Override STANDUP_VOICE with any edge
+# voice (e.g. en-IN-NeerjaNeural for female). STANDUP_VOICE_RATE tweaks speed.
+VOICE_NAME = os.getenv("STANDUP_VOICE", "en-IN-PrabhatNeural")
+VOICE_RATE = os.getenv("STANDUP_VOICE_RATE", "+8%")
+try:
+    import edge_tts  # noqa: F401
+    VOICE_OK = True
+except Exception:
+    VOICE_OK = False
 
 
 def _user(request: Request):
@@ -79,7 +80,7 @@ async def standup_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/auth/login-page")
     return templates.TemplateResponse(request=request, name="standup.html",
-                                      context={"user": user, "tts_cloud": bool(ELEVENLABS_API_KEY)})
+                                      context={"user": user, "tts_cloud": VOICE_OK})
 
 
 def _month_costs(month):
@@ -1018,15 +1019,15 @@ async def standup_meeting(request: Request):
 
 @router.post("/api/standup/tts")
 async def standup_tts(request: Request):
-    """Stream natural speech for the host's line via ElevenLabs.
+    """Stream natural speech for the host's line via edge-tts (free, no key).
 
-    Returns audio/mpeg bytes the browser plays. Falls back (503) when no key is
-    set, so the client reverts to the browser's built-in voice.
+    Returns audio/mpeg bytes the browser plays. Falls back (503) if edge-tts is
+    unavailable, so the client reverts to the browser's built-in voice.
     """
     if not _user(request):
         return JSONResponse({"error": "Unauthorized"}, 401)
-    if not ELEVENLABS_API_KEY:
-        return JSONResponse({"error": "voice-not-configured"}, 503)
+    if not VOICE_OK:
+        return JSONResponse({"error": "voice-not-available"}, 503)
 
     try:
         payload = await request.json()
@@ -1035,34 +1036,19 @@ async def standup_tts(request: Request):
     text = (payload.get("text") or "").strip()
     if not text:
         return JSONResponse({"error": "empty"}, 400)
-    text = text[:2500]  # keep per-utterance cost bounded
+    text = text[:3000]
 
     from fastapi.responses import StreamingResponse
 
-    url = (f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}"
-           f"/stream?optimize_streaming_latency=3&output_format=mp3_44100_128")
-    body = {
-        "text": text,
-        "model_id": ELEVENLABS_MODEL,
-        "voice_settings": {"stability": 0.4, "similarity_boost": 0.8, "style": 0.15,
-                           "use_speaker_boost": True},
-    }
-
     async def _audio():
-        timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=15.0)
-        async with httpx.AsyncClient(timeout=timeout) as hc:
-            async with hc.stream("POST", url, json=body, headers={
-                "xi-api-key": ELEVENLABS_API_KEY,
-                "accept": "audio/mpeg",
-                "content-type": "application/json",
-            }) as resp:
-                if resp.status_code != 200:
-                    # Surface nothing playable; client falls back to browser TTS.
-                    await resp.aread()
-                    return
-                async for chunk in resp.aiter_bytes():
-                    if chunk:
-                        yield chunk
+        try:
+            communicate = edge_tts.Communicate(text, VOICE_NAME, rate=VOICE_RATE)
+            async for chunk in communicate.stream():
+                if chunk.get("type") == "audio" and chunk.get("data"):
+                    yield chunk["data"]
+        except Exception:
+            # Nothing playable -> client falls back to the browser voice.
+            return
 
     return StreamingResponse(_audio(), media_type="audio/mpeg")
 
