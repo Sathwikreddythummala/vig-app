@@ -525,7 +525,7 @@ function speak(text, after){
         const u = new SpeechSynthesisUtterance(parts[i++].trim());
         if (meetVoice) u.voice = meetVoice;
         u.lang = (meetVoice && meetVoice.lang) || 'en-IN';
-        u.rate = 0.96; u.pitch = 1.0;
+        u.rate = 1.08; u.pitch = 1.0;
         u.onend = next;
         u.onerror = next;
         window.speechSynthesis.speak(u);
