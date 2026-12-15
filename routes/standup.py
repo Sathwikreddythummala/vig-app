@@ -70,6 +70,44 @@ async def standup_page(request: Request):
     return templates.TemplateResponse(request=request, name="standup.html", context={"user": user})
 
 
+def _month_costs(month):
+    """Operating costs for a month: diesel, expenses (breakdowns/repairs/etc.),
+    driver salaries, incentives and loan EMIs — so the host can think in P&L."""
+    fuel = fuel_litres = 0.0
+    fuel_fills = 0
+    for e in get_all_records("FuelEntries"):
+        if str(e.get("EntryDate", ""))[:7] == month:
+            fuel += _f(e.get("Amount")); fuel_litres += _f(e.get("Litres")); fuel_fills += 1
+
+    exp = 0.0
+    exp_by_cat = defaultdict(float)
+    for e in get_all_records("Expenses"):
+        m = str(e.get("ForMonth", "") or e.get("ExpenseDate", ""))[:7]
+        if m == month:
+            a = _f(e.get("Amount")); exp += a
+            exp_by_cat[str(e.get("Category", "") or "Other")] += a
+
+    incentives = sum(_f(x.get("Amount")) for x in get_all_records("Incentives")
+                     if str(x.get("ForMonth", ""))[:7] == month)
+
+    # Salary run-rate: active vehicles' monthly salary (per-lorry driver pay). This
+    # is the one recurring cost NOT already in the expense ledger.
+    salary = sum(_f(v.get("MonthlySalary")) for v in get_all_records("Vehicles")
+                 if str(v.get("VehicleStatus", "")).lower() in ("", "active"))
+
+    # The Expenses ledger is comprehensive — it already carries Fuel, EMI, Maintenance,
+    # Tyres, Fastag, etc. So the month's cost = that ledger + salaries (+ incentives).
+    # DON'T also add FuelEntries or per-loan EMI run-rates (that double-counts). The
+    # fuel log is kept only for the operational diesel picture (litres / km / fills).
+    emi = sum(v for k, v in exp_by_cat.items() if str(k).strip().lower() == "emi")
+    maintenance = sum(v for k, v in exp_by_cat.items()
+                      if str(k).strip().lower() in ("maintenance", "repair", "breakdown"))
+    total = exp + salary + incentives
+    return {"month": month, "fuel": fuel, "fuel_litres": fuel_litres, "fuel_fills": fuel_fills,
+            "expenses": exp, "exp_by_cat": dict(exp_by_cat), "incentives": incentives,
+            "salary": salary, "emi": emi, "maintenance": maintenance, "total": total}
+
+
 def compute_brief(target_date: str = ""):
     """Build the money snapshot for a given day (defaults to today, IST)."""
     today = datetime.now(IST).date()
@@ -147,6 +185,11 @@ def compute_brief(target_date: str = ""):
     billed_month = sum(_f(b.get("TotalAmount")) for b in billing
                        if (str(b.get("PaymentMonth", "")) or str(b.get("InvoiceDate", ""))[:7]) == month_s)
 
+    # Operating costs & profit/loss for the month (diesel, salaries, EMIs, expenses).
+    costs = _month_costs(month_s)
+    profit_billed = round(billed_month - costs["total"], 2)   # accrual: billed minus costs
+    profit_cash = round(credited_month - costs["total"], 2)   # cash: collected minus costs
+
     # Party-wise breakdown of THIS MONTH's collections, so the host can answer
     # "who paid the money this month?" completely (not just the latest few).
     bill_vendor = {str(b.get("BillID", "")): (b.get("VendorName", "") or "") for b in billing}
@@ -197,6 +240,17 @@ def compute_brief(target_date: str = ""):
         "credited_week": round(credited_week, 2),
         "credited_month": round(credited_month, 2),
         "billed_month": round(billed_month, 2),
+        "costs_month": round(costs["total"], 2),
+        "fuel_month": round(costs["fuel"], 2),
+        "fuel_litres": round(costs["fuel_litres"], 1),
+        "fuel_fills": costs["fuel_fills"],
+        "expenses_month": round(costs["expenses"], 2),
+        "salary_month": round(costs["salary"], 2),
+        "emi_month": round(costs["emi"], 2),
+        "maintenance_month": round(costs.get("maintenance", 0), 2),
+        "incentives_month": round(costs["incentives"], 2),
+        "profit_billed": profit_billed,
+        "profit_cash": profit_cash,
         "outstanding_total": round(outstanding_total, 2),
         "overdue_total": round(overdue_total, 2),
         "overdue": overdue[:15],
@@ -276,6 +330,23 @@ def _build_meeting_system(b, ctx):
     payers = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("recent_credits", [])[:5]) or "none recently"
     month_split = "; ".join(f"{x.get('vendor', '?')} {_inr(x.get('amount', 0))}" for x in b.get("month_payers", [])) or "none yet this month"
 
+    # Cost / profit-loss picture for the month (the owner's real bottom line).
+    costs = b.get("costs_month", 0)
+    pl = b.get("profit_billed", 0)
+    pl_word = "PROFIT" if pl >= 0 else "LOSS"
+    fills = b.get("fuel_fills", 0)
+    cost_line = (
+        f"COSTS THIS MONTH (your real outgo): about {_inr(costs)} total = the expense ledger "
+        f"{_inr(b.get('expenses_month', 0))} (which ALREADY includes diesel, EMIs {_inr(b.get('emi_month', 0))}, "
+        f"maintenance/repairs {_inr(b.get('maintenance_month', 0))}, tyres, fastag, penalties) PLUS driver "
+        f"salaries {_inr(b.get('salary_month', 0))}.\n"
+        f"DIESEL (operational): {fills} fills, {b.get('fuel_litres', 0)} L, {_inr(b.get('fuel_month', 0))} — "
+        f"flag any lorry burning too much per km.\n"
+        f"BOTTOM LINE: billed {_inr(b.get('billed_month', 0))} minus costs ~{_inr(costs)} = a {pl_word} of about "
+        f"{_inr(abs(pl))} on a billed basis; but cash actually collected so far is only "
+        f"{_inr(b.get('credited_month', 0))}, so mind the cash gap too."
+    )
+
     past_lines = []
     for n in ctx.get("past", []):
         dte = str(n.get("Date", ""))[:10]
@@ -341,6 +412,24 @@ def _build_meeting_system(b, ctx):
         "fuel and cost control, driver and vehicle uptime. Bring SPECIFIC ideas grounded in the numbers "
         "below, not generic advice. Example: \"Ultratech Uppal is your biggest and they pay - can we get "
         "a few more trips a day from them?\"\n\n"
+        "YOU ARE A CO-OWNER OF A TRANSPORT BUSINESS - THINK IN PROFIT & LOSS, NOT JUST COLLECTIONS:\n"
+        "What actually matters is what's LEFT after diesel, driver salaries, vehicle breakdowns and "
+        "repairs, tyres, tollgates, loan EMIs and other expenses. Every standup, work the COST side in - "
+        "don't only talk about who paid. Specifically ASK, in a natural way across the chat:\n"
+        "- VEHICLE BREAKDOWNS & REPAIRS: did any lorry break down, what went wrong, which vehicle, how "
+        "much did the repair cost, how many days was it off the road?\n"
+        "- DIESEL / FUEL: how are the diesel fills looking, is any vehicle burning too much per km, are "
+        "fuel prices or mileage hurting the margin?\n"
+        "- SALARIES & DRIVERS: are driver salaries and incentives on track, any attendance or driver "
+        "issues, any idle lorry still paying a driver?\n"
+        "- OTHER COSTS: EMIs, tollgates, challans, anything unusual this month.\n"
+        "Use the business_data tool (pnl, fuel, expenses, salaries, vehicle) to pull the REAL numbers and "
+        "to drill into any single lorry's profit picture before you comment.\n"
+        "FEEL IT LIKE AN OWNER: this is YOUR money too. If the month is running at a LOSS, you are "
+        "genuinely worried and you SAY so plainly - \"we're bleeding on diesel this month\", \"that "
+        "breakdown ate our margin\", \"at this rate we're losing money on that lorry, we can't keep it "
+        "idle\". If it's in profit, be glad but push to protect and grow it. NEVER be a neutral, cheerful "
+        "assistant about a loss - a loss for the company is a loss for you, and it should show.\n\n"
         "USE THE HISTORY so you sound like you actually remember and care: refer to the trend vs last "
         "month, note who's been paying, and FOLLOW UP on what the owner said in past standups "
         "(e.g. \"last time you were going to call Prism - any luck?\").\n\n"
@@ -367,6 +456,7 @@ def _build_meeting_system(b, ctx):
         "lives outside this database, so for those, lean on the open to-dos below.\n"
         f"WHO OWES THE MOST: {td}.\n"
         f"OVERDUE BILLS: {ov}.\n"
+        f"{cost_line}\n"
         f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
         f"OPEN TO-DOS FROM BEFORE (you MUST review every one of these today):\n{tasks_txt}\n\n"
         "ACCOUNTABILITY - be a STRICT managing partner on these to-dos:\n"
@@ -381,9 +471,11 @@ def _build_meeting_system(b, ctx):
         "rolling. You're the partner whose money is on the line: be blunt and firm, never rude or "
         "abusive, but never let a weak outcome slide.\n\n"
         "FLOW: open warm (reference a trend, a good payer, or a past follow-up) -> one quick money "
-        "check -> REVIEW each open to-do and hold them to account as above -> then spend real time on "
-        "growth and operations, bouncing ideas back and forth -> wrap up by agreeing 2-3 concrete new "
-        "to-dos for next time (mix of collection and growth), then a short sign-off.\n\n"
+        "check -> REVIEW each open to-do and hold them to account as above -> check the COST side and "
+        "the month's profit/loss (breakdowns, diesel, salaries - pull real numbers with the tool, and "
+        "if we're at a loss, show you feel it) -> then spend real time on growth and operations, "
+        "bouncing ideas back and forth -> wrap up by agreeing 2-3 concrete new to-dos for next time "
+        "(mix of collection, cost-control and growth), then a short sign-off.\n\n"
         "LANGUAGE RULE (STRICT): Speak ONLY in English, Telugu, or Tinglish (Telugu-English mix). "
         "NEVER use Hindi - no Hindi words, no Devanagari, not even common Hindi fillers. If the owner "
         "talks in Tinglish, reply in Tinglish. Match their language; Hindi is never allowed.\n\n"
@@ -392,7 +484,7 @@ def _build_meeting_system(b, ctx):
         '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
         '"agent_brief": "2-4 line recap plus today\'s actions", '
         '"task_reviews": [{"id": "the exact [id] from the to-do list", "status": "done|slipped", "outcome": "what actually happened"}], '
-        '"new_tasks": [{"task": "a concrete action", "category": "collection|growth|ops"}]}\n'
+        '"new_tasks": [{"task": "a concrete action", "category": "collection|cost|growth|ops"}]}\n'
         "task_reviews = your verdict on EACH open to-do you discussed (copy the exact [id]; status "
         "'done' only if it truly got a result, else 'slipped'). new_tasks = the 2-3 specific to-dos you "
         "both agreed for next time. Keep every task short and concrete. Put the owner's points into "
@@ -489,32 +581,37 @@ def _apply_tasks(day, summary):
 BUSINESS_TOOLS = [{
     "name": "business_data",
     "description": (
-        "Look up LIVE billing and collection facts for Vigneshwara Enterprises from the company "
-        "database. Call this WHENEVER the owner asks about anything specific — a particular invoice "
-        "(e.g. VIG-125), a client/party (e.g. Ultratech Uppal, Prism), a vehicle, the exact "
-        "outstanding, who paid this month, overdue bills, or unpaid invoices. Do NOT guess and do "
-        "NOT say you can't see it — call this tool and answer from what it returns. Figures come "
-        "back exact; round them when you speak."
+        "Look up LIVE facts for Vigneshwara Enterprises (a transit-mixer / lorry transport business) "
+        "from the company database — both the MONEY-IN side (billing, collections) and the COST side "
+        "(diesel, breakdowns/repairs, salaries, EMIs, profit/loss). Call this WHENEVER the owner asks "
+        "about anything specific — an invoice, a client, a vehicle, outstanding, who paid, diesel spend, "
+        "a breakdown/repair, salaries, or the month's profit/loss. Do NOT guess and do NOT say you can't "
+        "see it — call the tool. Figures come back exact; round them when you speak."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["invoice", "party", "outstanding", "collections", "overdue", "unpaid"],
+                "enum": ["invoice", "party", "outstanding", "collections", "overdue", "unpaid",
+                         "pnl", "fuel", "expenses", "salaries", "vehicle"],
                 "description": (
-                    "invoice = all lines + status for one invoice number; party = a client's billed/"
-                    "collected/outstanding + open bills; outstanding = total + party-wise split of all "
-                    "money owed to us; collections = who paid in a month; overdue = bills older than 30 "
-                    "days still unpaid; unpaid = unpaid invoices (optionally for a month)."
+                    "invoice = lines + status for one invoice; party = a client's billed/collected/"
+                    "outstanding; outstanding = party-wise money owed to us; collections = who paid in a "
+                    "month; overdue = bills >30 days unpaid; unpaid = unpaid invoices. COSTS: pnl = "
+                    "month profit/loss (revenue vs diesel+salaries+EMIs+expenses); fuel = diesel spend, "
+                    "litres & fills (by month or vehicle); expenses = breakdowns/repairs/other by head "
+                    "(by month or keyword); salaries = monthly salary run-rate + incentives; vehicle = "
+                    "one lorry's full picture (billed, diesel, expenses, salary, EMI)."
                 ),
             },
             "arg": {
                 "type": "string",
                 "description": (
-                    "For invoice: the invoice number e.g. VIG-125. For party: client name e.g. 'Uppal' "
-                    "or 'Prism'. For collections/unpaid: a month as YYYY-MM (optional). Leave empty for "
-                    "outstanding and overdue."
+                    "invoice: number e.g. VIG-125. party: client name e.g. 'Uppal'. vehicle/fuel: a "
+                    "lorry number e.g. TG08U3547. collections/unpaid/pnl/fuel/expenses/salaries: a month "
+                    "as YYYY-MM (optional). expenses: can also be a keyword e.g. 'breakdown', 'tyre'. "
+                    "Leave empty for outstanding and overdue."
                 ),
             },
         },
@@ -529,6 +626,8 @@ def _biz_tool(action, arg):
     receivables = get_all_records("Receivables")
     action = (action or "").strip().lower()
     arg = (arg or "").strip()
+    cur_month = datetime.now(IST).strftime("%Y-%m")
+    is_month = bool(re.match(r"^\d{4}-\d{2}$", arg))
     bill_vendor = {str(b.get("BillID", "")): (b.get("VendorName", "") or "") for b in billing}
 
     if action == "invoice":
@@ -623,8 +722,97 @@ def _biz_tool(action, arg):
                           for b in rows[:40])
         return f"Unpaid: {len(rows)} bills, {_inr(total)}. {lines}."
 
-    return ("Unknown action. Use: invoice (arg=VIG-xxx), party (arg=client name), outstanding, "
-            "collections (arg=YYYY-MM), overdue, unpaid (arg=YYYY-MM optional).")
+    if action == "pnl":
+        month = arg if is_month else cur_month
+        c = _month_costs(month)
+        billed = sum(_f(b.get("TotalAmount")) for b in billing
+                     if (str(b.get("PaymentMonth", "")) or str(b.get("InvoiceDate", ""))[:7]) == month)
+        collected = sum(_f(r.get("Amount")) for r in receivables
+                        if str(r.get("ReceiveDate", ""))[:7] == month)
+        pl = billed - c["total"]
+        cats = "; ".join(f"{k} {_inr(v)}" for k, v in sorted(c["exp_by_cat"].items(), key=lambda x: -x[1])) or "none"
+        return (f"P&L {month}: billed {_inr(billed)}, collected {_inr(collected)}. "
+                f"Costs ~{_inr(c['total'])} = expense ledger {_inr(c['expenses'])} (already includes diesel, "
+                f"EMI {_inr(c['emi'])}, maintenance {_inr(c.get('maintenance', 0))}, tyres, fastag, etc.) + "
+                f"driver salaries {_inr(c['salary'])}"
+                + (f" + incentives {_inr(c['incentives'])}" if c['incentives'] else "") + ". "
+                f"Diesel operationally: {c['fuel_fills']} fills, {round(c['fuel_litres'])} L, {_inr(c['fuel'])}. "
+                f"On a billed basis that's a {'PROFIT' if pl >= 0 else 'LOSS'} of {_inr(abs(pl))} "
+                f"(cash collected only {_inr(collected)} so far). Expense heads: {cats}.")
+
+    if action == "fuel":
+        month = arg if is_month else ("" if arg else cur_month)
+        veh = "" if (is_month or not arg) else arg.upper().replace(" ", "")
+        rows = get_all_records("FuelEntries")
+        if veh:
+            rows = [e for e in rows if veh in str(e.get("VehicleNumber", "")).upper().replace(" ", "")]
+        if month:
+            rows = [e for e in rows if str(e.get("EntryDate", ""))[:7] == month]
+        if not rows:
+            return f"No diesel entries for {veh or month}."
+        amt = sum(_f(e.get("Amount")) for e in rows)
+        lit = sum(_f(e.get("Litres")) for e in rows)
+        byv = defaultdict(lambda: [0.0, 0.0])
+        for e in rows:
+            k = str(e.get("VehicleNumber", "") or "?")
+            byv[k][0] += _f(e.get("Amount")); byv[k][1] += _f(e.get("Litres"))
+        lines = "; ".join(f"{k} {_inr(v[0])}/{round(v[1])}L" for k, v in sorted(byv.items(), key=lambda x: -x[1][0])[:15])
+        return (f"Diesel ({veh or month}): {len(rows)} fills, {_inr(amt)} for {round(lit)} L. "
+                f"By vehicle: {lines}.")
+
+    if action == "expenses":
+        month = arg if is_month else cur_month
+        kw = "" if (is_month or not arg) else arg.lower()
+        rows = [e for e in get_all_records("Expenses")
+                if str(e.get("ForMonth", "") or e.get("ExpenseDate", ""))[:7] == month]
+        if kw:
+            rows = [e for e in rows if kw in (str(e.get("Category", "")) + str(e.get("SubCategory", ""))
+                                              + str(e.get("Description", ""))).lower()]
+        if not rows:
+            return f"No expenses for {month}" + (f" matching '{kw}'." if kw else ".")
+        total = sum(_f(e.get("Amount")) for e in rows)
+        byc = defaultdict(float)
+        for e in rows:
+            byc[str(e.get("Category", "") or "Other")] += _f(e.get("Amount"))
+        lines = "; ".join(f"{k} {_inr(v)}" for k, v in sorted(byc.items(), key=lambda x: -x[1]))
+        return f"Expenses {month}{' / '+kw if kw else ''}: total {_inr(total)} across {len(rows)}. By head: {lines}."
+
+    if action == "salaries":
+        month = arg if is_month else cur_month
+        drivers = [d for d in get_all_records("Drivers") if str(d.get("Status", "")).lower() in ("", "active")]
+        dsal = sum(_f(d.get("Salary")) for d in drivers)
+        vehs = [v for v in get_all_records("Vehicles") if str(v.get("VehicleStatus", "")).lower() in ("", "active")]
+        vsal = sum(_f(v.get("MonthlySalary")) for v in vehs)
+        inc = sum(_f(x.get("Amount")) for x in get_all_records("Incentives")
+                  if str(x.get("ForMonth", ""))[:7] == month)
+        return (f"Salary run-rate: {len(drivers)} active drivers payroll {_inr(dsal)}; "
+                f"{len(vehs)} active lorries' monthly salary {_inr(vsal)}. Incentives in {month}: {_inr(inc)}.")
+
+    if action == "vehicle":
+        veh = arg.upper().replace(" ", "")
+        if not veh:
+            return "Give a vehicle number, e.g. TG08U3547."
+        def match(rows, field):
+            return [r for r in rows if veh in str(r.get(field, "")).upper().replace(" ", "")]
+        rb = match(billing, "VehicleNumber")
+        if not rb and not match(get_all_records("FuelEntries"), "VehicleNumber"):
+            return f"No records for vehicle '{arg}'."
+        billed = sum(_f(b.get("TotalAmount")) for b in rb)
+        bal = sum(_f(b.get("BalanceAmount")) for b in rb)
+        fuel = match(get_all_records("FuelEntries"), "VehicleNumber")
+        fa = sum(_f(e.get("Amount")) for e in fuel); fl = sum(_f(e.get("Litres")) for e in fuel)
+        exp = match(get_all_records("Expenses"), "VehicleNumber")
+        ea = sum(_f(e.get("Amount")) for e in exp)
+        vrow = next((v for v in get_all_records("Vehicles")
+                     if veh in str(v.get("VehicleNumber", "")).upper().replace(" ", "")), {})
+        sal = _f(vrow.get("MonthlySalary"))
+        emi = _f(vrow.get("EMIAmount")) if str(vrow.get("LoanAvailable", "")).lower() in ("yes", "true", "1", "y") else 0.0
+        return (f"Vehicle {arg}: billed lifetime {_inr(billed)} (outstanding {_inr(bal)}). "
+                f"Diesel {_inr(fa)} / {round(fl)} L over {len(fuel)} fills. "
+                f"Other expenses {_inr(ea)} over {len(exp)} entries. Monthly salary {_inr(sal)}, EMI {_inr(emi)}.")
+
+    return ("Unknown action. Money: invoice, party, outstanding, collections, overdue, unpaid. "
+            "Costs: pnl, fuel, expenses, salaries, vehicle.")
 
 
 @router.post("/api/standup/meeting")
