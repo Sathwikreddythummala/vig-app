@@ -479,9 +479,22 @@ async function turn(){
         });
         return;
     }
-    speak(reply, () => { if (meetActive) listen(); });
+    speak(reply, () => { if (meetActive) setTimeout(() => { if (meetActive) listen(); }, 650); });
 }
 
+let meetLastSpoken = '';   // what the host just said aloud — used to reject the mic hearing itself
+function _echoNorm(s){ return (s||'').toLowerCase().replace(/[^a-z0-9ఀ-౿ ]+/g,' ').replace(/\s+/g,' ').trim(); }
+function isEcho(said){
+    const a = _echoNorm(said), b = _echoNorm(meetLastSpoken);
+    if (!a) return true;
+    if (!b) return false;
+    if (b.indexOf(a) >= 0 && a.length > 3) return true;           // exactly a chunk of what the host said
+    const aw = a.split(' ').filter(Boolean);
+    if (!aw.length) return true;
+    const bw = new Set(b.split(' ').filter(Boolean));
+    const overlap = aw.filter(w => bw.has(w)).length / aw.length; // share of words that came from the host
+    return overlap >= 0.6 && aw.length >= 3;
+}
 let meetVoice = null;
 function pickVoice(){
     if (!TTS) return null;
@@ -500,6 +513,7 @@ function speak(text, after){
     window.speechSynthesis.cancel();
     if (!meetVoice) meetVoice = pickVoice();
     const clean = text.replace(/[*_#`>]/g,'').replace(/\s+/g,' ').trim();
+    meetLastSpoken = clean;   // remember it so the mic doesn't answer the host's own voice
     const parts = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
     meetStatus('🔊 speaking…');
     meetFace('speaking');
@@ -540,12 +554,21 @@ function listen(){
     meetFace('listening'); micOn(true);
     const submit = () => {
         if (submitted || !meetActive) return;
+        const said = pending();
+        // The mic often hears the host's own voice through the speaker. If what came
+        // back is just the host echoing, drop it and keep listening for the real answer.
+        if (said && isEcho(said)){
+            finalText = ''; lastInterim = '';
+            meetStatus('<span style="color:#9fe6a0">🎤 listening… take your time</span>');
+            if (silence) clearTimeout(silence);
+            silence = setTimeout(submit, SILENCE_MS);
+            return;
+        }
         submitted = true; stopping = true;
         if (silence) clearTimeout(silence);
         try { recog.stop(); } catch(e){}
         micOn(false);
-        const said = pending();
-        if (said){ meetMsgs.push({ role:'user', content: said }); meetBubble('user', said); turn(); }
+        if (said){ meetLastSpoken = ''; meetMsgs.push({ role:'user', content: said }); meetBubble('user', said); turn(); }
         else { meetFace(''); meetStatus('Didn\'t catch that — tap <i class="bi bi-mic"></i> or type your answer.'); }
     };
     recog.onresult = (ev) => {
