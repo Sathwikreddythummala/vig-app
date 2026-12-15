@@ -377,15 +377,25 @@ def _build_meeting_system(b, ctx):
             age = (today_d - datetime.strptime(dte, "%Y-%m-%d")).days
         except Exception:
             age = None
+        nextstep = (t.get("NextStep", "") or "").strip()
+        try:
+            stepno = int(float(t.get("StepNo", 0) or 0))
+        except Exception:
+            stepno = 0
         tag = []
         if cat:
             tag.append(cat)
         if age and age > 0:
             tag.append(f"{age}d old")
+        if stepno > 0:
+            tag.append(f"on step {stepno + 1}")
         if slipped:
-            tag.append("ALREADY SLIPPED ONCE")
+            tag.append("SLIPPED LAST TIME")
         tagtxt = (" (" + ", ".join(tag) + ")") if tag else ""
-        task_lines.append(f"  - [{tid}]{tagtxt} {txt}")
+        line = f"  - [{tid}]{tagtxt} {txt}"
+        if nextstep:
+            line += f"\n      ↳ current next step to chase: {nextstep}"
+        task_lines.append(line)
     tasks_txt = "\n".join(task_lines) or "  - (no open to-dos yet — you'll set the first ones today)"
 
     return (
@@ -459,23 +469,29 @@ def _build_meeting_system(b, ctx):
         f"{cost_line}\n"
         f"YOUR MEMORY OF RECENT STANDUPS:\n{past_txt}\n\n"
         f"OPEN TO-DOS FROM BEFORE (you MUST review every one of these today):\n{tasks_txt}\n\n"
-        "ACCOUNTABILITY - be a STRICT managing partner on these to-dos:\n"
-        "- Right after the quick money check, go through each open to-do above, ONE at a time. Ask "
-        "plainly what they DID about it and what the actual OUTCOME was - the result, not the effort.\n"
-        "- If it's genuinely done with a real result: acknowledge it in a line and move on.\n"
-        "- If it wasn't done, was only half-done, the answer is vague, or they give excuses: do NOT be "
-        "soft. Call it out directly and show you're not happy - 'that was pending last time too', "
-        "'that's not an outcome, what actually happened?', 'this keeps slipping - when exactly will it "
-        "be DONE?'. Push for a specific action and a hard deadline before you let it go.\n"
-        "- A to-do marked ALREADY SLIPPED or several days old gets a sharper push - don't let it keep "
-        "rolling. You're the partner whose money is on the line: be blunt and firm, never rude or "
-        "abusive, but never let a weak outcome slide.\n\n"
-        "FLOW: open warm (reference a trend, a good payer, or a past follow-up) -> one quick money "
-        "check -> REVIEW each open to-do and hold them to account as above -> check the COST side and "
-        "the month's profit/loss (breakdowns, diesel, salaries - pull real numbers with the tool, and "
-        "if we're at a loss, show you feel it) -> then spend real time on growth and operations, "
-        "bouncing ideas back and forth -> wrap up by agreeing 2-3 concrete new to-dos for next time "
-        "(mix of collection, cost-control and growth), then a short sign-off.\n\n"
+        "ACCOUNTABILITY & NEXT STEPS - these to-dos are CHAINS, not one-shot items, and they are the "
+        "BACKBONE of this standup:\n"
+        "- Right after the quick money check, WALK EACH open to-do above, ONE at a time - this is the "
+        "heart of the meeting. If it shows a 'current next step to chase', ask specifically about THAT "
+        "step. Ask plainly what they DID and the actual OUTCOME - the result, not the effort.\n"
+        "- Then AGREE THE NEXT STEP out loud for each one: a single concrete action with a hard deadline "
+        "that moves it forward.\n"
+        "- CRITICAL: do NOT treat a to-do as finished just because one step got done. A to-do is 'done' "
+        "ONLY when the owner clearly confirms the WHOLE thing is fully complete, nothing left. Until "
+        "then it stays open and ROLLS to its next step - follow-up after follow-up, next step after next "
+        "step - so the same item comes back every standup until it is truly finished.\n"
+        "- If a step was done: acknowledge it in a line, then lock the next step. If nothing happened, "
+        "or the answer is vague or an excuse: don't be soft - 'that was pending last time too', 'that's "
+        "not an outcome, what actually happened?', 'this keeps slipping - what EXACTLY will you do, by "
+        "when?'. Pin the next step and deadline before you move on. Older / already-slipped items get a "
+        "sharper push. You're the partner whose money is on the line: firm, never abusive, never let a "
+        "weak outcome slide.\n\n"
+        "FLOW: open warm (a trend, a good payer, a past step) -> one quick money check -> WALK THE OPEN "
+        "TO-DOS / NEXT STEPS one by one as above (the core of the standup): outcome, then the next step "
+        "+ deadline, keeping each open until the owner says it's FULLY done -> check the cost side & "
+        "profit/loss (breakdowns, diesel, salaries - pull real numbers, and if we're at a loss show you "
+        "feel it) -> a little growth/ops -> wrap up by confirming the next step on every open item and "
+        "adding any brand-new to-dos, then a short sign-off.\n\n"
         "LANGUAGE RULE (STRICT): Speak ONLY in English, Telugu, or Tinglish (Telugu-English mix). "
         "NEVER use Hindi - no Hindi words, no Devanagari, not even common Hindi fillers. If the owner "
         "talks in Tinglish, reply in Tinglish. Match their language; Hindi is never allowed.\n\n"
@@ -483,12 +499,16 @@ def _build_meeting_system(b, ctx):
         f"{DONE_MARKER}\n"
         '{"wins": "...", "blockers": "...", "followups": "...", "notes": "...", '
         '"agent_brief": "2-4 line recap plus today\'s actions", '
-        '"task_reviews": [{"id": "the exact [id] from the to-do list", "status": "done|slipped", "outcome": "what actually happened"}], '
+        '"task_reviews": [{"id": "the exact [id] from the to-do list", "status": "done|progress|slipped", "outcome": "what actually happened this time", "next_step": "the one concrete next action agreed, with its deadline (leave empty ONLY if fully done)"}], '
         '"new_tasks": [{"task": "a concrete action", "category": "collection|cost|growth|ops"}]}\n'
-        "task_reviews = your verdict on EACH open to-do you discussed (copy the exact [id]; status "
-        "'done' only if it truly got a result, else 'slipped'). new_tasks = the 2-3 specific to-dos you "
-        "both agreed for next time. Keep every task short and concrete. Put the owner's points into "
-        "wins/blockers/followups/notes and the recap into agent_brief. Never say the marker out loud."
+        "task_reviews = your verdict on EACH open to-do you discussed (copy the exact [id]). status: "
+        "'done' ONLY if the owner confirmed the WHOLE item is fully complete; 'progress' if a step got "
+        "done but more remains; 'slipped' if nothing happened. For 'progress' and 'slipped' you MUST "
+        "give a concrete next_step (the next action, deadline in the text). For 'done', next_step is "
+        "empty. new_tasks = only BRAND-NEW to-dos - NOT continuations (a continuation is the next_step "
+        "on an existing item, never a new task). Keep every task short and concrete. Put the owner's "
+        "points into wins/blockers/followups/notes and the recap into agent_brief. Never say the marker "
+        "out loud."
     )
 
 
@@ -550,11 +570,33 @@ def _apply_tasks(day, summary):
         tid = str(rv.get("id", "")).strip().strip("[]").strip()
         status = str(rv.get("status", "")).strip().lower()
         outcome = (rv.get("outcome", "") or "").strip()
+        next_step = (rv.get("next_step", "") or rv.get("nextstep", "") or "").strip()
         t = by_id.get(tid) or open_by_txt.get(_norm_task(rv.get("task", "")))
         if not t:
             continue
-        new_status = "done" if status.startswith("done") else ("slipped" if status else t.get("Status", "open"))
+        # A to-do is only DONE when fully complete; otherwise it rolls forward as a
+        # chain of next steps (progress = a step was taken, slipped = nothing happened).
+        if status.startswith("done") or status in ("complete", "completed", "fully done", "finished"):
+            new_status = "done"
+        elif status.startswith("prog") or status in ("partial", "step", "ongoing", "moving"):
+            new_status = "progress"
+        elif status.startswith("slip") or status in ("no", "pending", "notdone", "not done", "stuck"):
+            new_status = "slipped"
+        else:
+            new_status = t.get("Status", "open") or "open"
+
+        log = (t.get("Steps", "") or "").rstrip()
+        entry = day + ": " + (outcome or ("completed" if new_status == "done" else "no progress"))
+        if next_step and new_status != "done":
+            entry += "  → next: " + next_step
+        steps = (log + "\n" + entry).strip() if log else entry
+        try:
+            stepno = int(float(t.get("StepNo", 0) or 0)) + 1
+        except Exception:
+            stepno = 1
+        new_next = "" if new_status == "done" else (next_step or t.get("NextStep", ""))
         vals = {**t, "Status": new_status, "Outcome": outcome or t.get("Outcome", ""),
+                "NextStep": new_next, "Steps": steps, "StepNo": str(stepno),
                 "ReviewedDate": day, "UpdatedDate": now_str()}
         update_row("StandupTasks", t["TaskID"], build_row("StandupTasks", vals))
 
@@ -1034,11 +1076,29 @@ async def standup_task_update(request: Request):
         return JSONResponse({"error": "Task not found"}, 404)
     _rid, t = result
     status = (data.get("status", "") or "").strip().lower() or t.get("Status", "open")
+    next_step = (data.get("next_step", "") or "").strip()
+    outcome = (data.get("outcome", "") or "").strip()
+    today = datetime.now(IST).strftime("%Y-%m-%d")
     vals = {**t, "Status": status, "UpdatedDate": now_str()}
     if "outcome" in data:
-        vals["Outcome"] = (data.get("outcome", "") or "").strip()
-    if status in ("done", "slipped"):
-        vals["ReviewedDate"] = datetime.now(IST).strftime("%Y-%m-%d")
+        vals["Outcome"] = outcome
+    if status in ("done", "slipped", "progress"):
+        vals["ReviewedDate"] = today
+    if status == "done":
+        vals["NextStep"] = ""          # fully complete — no next step
+    elif next_step:
+        vals["NextStep"] = next_step
+    # Log a step on the chain when a real move is recorded.
+    if status in ("progress", "slipped", "done") and (outcome or next_step):
+        log = (t.get("Steps", "") or "").rstrip()
+        entry = today + ": " + (outcome or ("completed" if status == "done" else "no progress"))
+        if next_step and status != "done":
+            entry += "  → next: " + next_step
+        vals["Steps"] = (log + "\n" + entry).strip() if log else entry
+        try:
+            vals["StepNo"] = str(int(float(t.get("StepNo", 0) or 0)) + 1)
+        except Exception:
+            vals["StepNo"] = "1"
     update_row("StandupTasks", t["TaskID"], build_row("StandupTasks", vals))
     return {"success": True}
 

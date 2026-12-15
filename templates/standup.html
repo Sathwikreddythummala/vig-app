@@ -612,31 +612,44 @@ async function loadTasks(){
     doneEl.innerHTML = done.map(t => todoRow(t, true)).join('');
 }
 function todoRow(t, isDone){
-    const slipped = (t.Status||'').toLowerCase() === 'slipped';
+    const st = (t.Status||'').toLowerCase();
+    const slipped = st === 'slipped';
+    const progress = st === 'progress';
     const age = t._age || 0;
     const cat = (t.Category||'').toLowerCase();
     const icon = CAT_ICON[cat] || 'bi-dot';
-    const left = isDone ? '#43A047' : (slipped ? '#e53935' : '#FFC107');
-    const bg = isDone ? 'rgba(67,160,71,.07)' : (slipped ? 'rgba(229,57,53,.07)' : 'rgba(255,193,7,.08)');
+    const left = isDone ? '#43A047' : (slipped ? '#e53935' : (progress ? '#1E88E5' : '#FFC107'));
+    const bg = isDone ? 'rgba(67,160,71,.07)' : (slipped ? 'rgba(229,57,53,.07)' : (progress ? 'rgba(30,136,229,.07)' : 'rgba(255,193,7,.08)'));
+    const stepNo = parseInt(t.StepNo||'0',10) || 0;
+    const nextStep = (t.NextStep||'').trim();
     let meta = '';
     if (!isDone){
-        if (slipped) meta += '<span class="badge bg-danger ms-1" style="font-size:.6rem">slipped</span>';
-        if (age > 0) meta += ' <span class="text-muted" style="font-size:.72rem">' + age + 'd old</span>';
+        if (slipped)  meta += '<span class="badge bg-danger ms-1" style="font-size:.6rem">slipped</span>';
+        if (progress) meta += '<span class="badge ms-1" style="font-size:.6rem;background:#1E88E5">in progress</span>';
+        if (stepNo > 0) meta += ' <span class="text-muted" style="font-size:.72rem">step ' + (stepNo+1) + '</span>';
+        if (age > 0) meta += ' <span class="text-muted" style="font-size:.72rem">· ' + age + 'd old</span>';
     } else {
-        meta += '<span class="badge bg-success ms-1" style="font-size:.6rem">done</span>';
+        meta += '<span class="badge bg-success ms-1" style="font-size:.6rem">fully done</span>';
     }
     const outcome = (t.Outcome||'').trim();
     const id = esc(t.TaskID||'');
+    const steps = (t.Steps||'').trim();
+    const stepsHtml = (!isDone && steps && stepNo > 0)
+        ? '<details style="margin-top:3px"><summary style="font-size:.72rem;color:#1E88E5;cursor:pointer;list-style:none">view ' + stepNo + ' step' + (stepNo>1?'s':'') + '</summary>'
+          + '<div class="text-muted" style="font-size:.73rem;white-space:pre-wrap;padding:4px 0 0 2px">' + esc(steps) + '</div></details>'
+        : '';
     const actions = isDone
         ? '<button class="btn btn-sm btn-link text-muted p-0 ms-2" title="Reopen" onclick="setTodo(\''+id+'\',\'open\')"><i class="bi bi-arrow-counterclockwise"></i></button>'
-        : '<button class="btn btn-sm btn-link text-success p-0 ms-2" title="Done" onclick="setTodo(\''+id+'\',\'done\')"><i class="bi bi-check-lg"></i></button>'
-          + '<button class="btn btn-sm btn-link text-danger p-0 ms-1" title="Mark slipped" onclick="setTodo(\''+id+'\',\'slipped\')"><i class="bi bi-exclamation-lg"></i></button>'
+        : '<button class="btn btn-sm btn-link p-0 ms-2" style="color:#1E88E5" title="Log a step / next step" onclick="stepTodo(\''+id+'\')"><i class="bi bi-arrow-right-circle"></i></button>'
+          + '<button class="btn btn-sm btn-link text-success p-0 ms-1" title="Mark FULLY complete" onclick="setTodo(\''+id+'\',\'done\')"><i class="bi bi-check-circle"></i></button>'
           + '<button class="btn btn-sm btn-link text-muted p-0 ms-1" title="Delete" onclick="delTodo(\''+id+'\')"><i class="bi bi-trash"></i></button>';
     return '<div style="display:flex;align-items:flex-start;gap:8px;padding:9px 11px;margin-bottom:7px;border-left:3px solid '+left+';background:'+bg+';border-radius:10px">'
         + '<i class="bi '+icon+'" style="margin-top:2px;color:'+left+'"></i>'
         + '<div style="flex:1;min-width:0">'
         + '<div style="font-size:.9rem;'+(isDone?'text-decoration:line-through;opacity:.75':'')+'">'+esc(t.Task||'')+meta+'</div>'
-        + (outcome ? '<div class="text-muted" style="font-size:.76rem">↳ '+esc(outcome)+'</div>' : '')
+        + (nextStep && !isDone ? '<div style="font-size:.8rem;color:#1565C0;margin-top:2px"><i class="bi bi-arrow-return-right"></i> <b>Next:</b> '+esc(nextStep)+'</div>' : '')
+        + (outcome && !nextStep ? '<div class="text-muted" style="font-size:.76rem">↳ '+esc(outcome)+'</div>' : '')
+        + stepsHtml
         + '</div>'
         + '<div style="white-space:nowrap">'+actions+'</div></div>';
 }
@@ -649,10 +662,22 @@ async function addTodo(){
     loadTasks();
 }
 async function setTodo(id, status){
-    let outcome;
-    if (status === 'done'){ outcome = prompt('What was the outcome? (optional)') || ''; }
+    const body = { id, status };
+    if (status === 'done'){
+        if (!confirm('Mark this to-do FULLY complete? It will stop coming up in standups.')) return;
+        body.outcome = prompt('Final outcome? (optional)') || '';
+    }
     await fetch('/api/standup/tasks/update', { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify(outcome !== undefined ? { id, status, outcome } : { id, status }) });
+        body: JSON.stringify(body) });
+    loadTasks();
+}
+// Log a step forward: what happened + the next step. Keeps the to-do open (rolls the chain).
+async function stepTodo(id){
+    const outcome = prompt('What did you do / what happened on this?');
+    if (outcome === null) return;
+    const next = prompt('What is the NEXT step? (leave blank if there is none)') || '';
+    await fetch('/api/standup/tasks/update', { method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ id, status: 'progress', outcome: outcome.trim(), next_step: next.trim() }) });
     loadTasks();
 }
 async function delTodo(id){

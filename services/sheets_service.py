@@ -142,6 +142,7 @@ SHEET_HEADERS = {
     # accountable. Status: open | done | slipped. One row per task.
     "StandupTasks": [
         "TaskID", "Date", "Task", "Category", "Owner", "Status", "Outcome",
+        "NextStep", "Steps", "StepNo",
         "ReviewedDate", "CreatedDate", "UpdatedDate",
     ],
 }
