@@ -311,8 +311,8 @@ function prefillFromScan(d) {
 }
 
 function editFuel(fid) {
-    fetch('/fuel/api/list?per_page=200').then(function(r){return r.json()}).then(function(data) {
-        var e = (data.entries||[]).find(function(x){return x.FuelID===fid});
+    fetch('/fuel/api/'+encodeURIComponent(fid)).then(function(r){return r.json()}).then(function(data) {
+        var e = data.entry;
         if (!e) { showToast('Not found','danger'); return; }
         document.getElementById('fuelId').value = e.FuelID;
         document.getElementById('fuelModalTitle').textContent = 'Edit Fuel Entry';

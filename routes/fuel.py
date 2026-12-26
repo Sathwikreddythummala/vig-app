@@ -508,6 +508,18 @@ async def add_fuel(request: Request):
     return {"success": True, "fuel_id": fid}
 
 
+@router.get("/api/{fuel_id}")
+async def get_fuel(request: Request, fuel_id: str):
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    result = find_row_by_id("FuelEntries", fuel_id)
+    if not result:
+        return JSONResponse({"error": "Entry not found"}, 404)
+    _row_num, record = result
+    return {"entry": record}
+
+
 @router.put("/api/{fuel_id}")
 async def update_fuel(request: Request, fuel_id: str):
     user = get_user(request)
