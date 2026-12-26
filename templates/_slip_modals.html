@@ -23,7 +23,7 @@
           <div class="col-md-3"><label class="form-label small">Designation</label><input class="form-control form-control-sm glass-input" id="psDesignation"></div>
           <div class="col-md-2"><label class="form-label small">Days in Month</label><input type="number" class="form-control form-control-sm glass-input" id="psDaysInMonth" oninput="recalcVehicles()"></div>
           <div class="col-md-2"><label class="form-label small">Half / Absent</label>
-            <div class="input-group input-group-sm"><input type="number" class="form-control glass-input" id="psHalfDays" title="Half days"><input type="number" class="form-control glass-input" id="psAbsentDays" title="Absent days"></div></div>
+            <div class="input-group input-group-sm"><input type="number" class="form-control glass-input" id="psHalfDays" title="Half days" oninput="recalcVehicles()"><input type="number" class="form-control glass-input" id="psAbsentDays" title="Absent days" oninput="recalcVehicles()"></div></div>
         </div>
         <div class="mb-3">
           <b class="text-success" style="font-size:.95rem"><i class="bi bi-truck"></i> Salary by Vehicle</b> <small class="text-muted">— edit a Monthly Salary and it saves to that vehicle</small>
@@ -133,9 +133,9 @@ function _rowsPayload(box){ var out=[]; document.getElementById(box).querySelect
 /* ---- Payslip: salary by vehicle (edit Monthly Salary -> saves to that vehicle) ---- */
 window._psVehTotal = 0;
 function _vehRowHtml(v){ v=v||{};
-  return '<tr class="veh-row" data-id="'+(v.vehicle_id||'')+'" data-num="'+String(v.vehicle_number||'').replace(/"/g,'&quot;')+'" data-days="'+(v.days||0)+'" data-eff="'+(v.effective_days||0)+'" data-pd="'+(v.per_day||0)+'" data-gross="'+(v.gross||0)+'">' +
+  return '<tr class="veh-row" data-id="'+(v.vehicle_id||'')+'" data-num="'+String(v.vehicle_number||'').replace(/"/g,'&quot;')+'" data-days="'+(v.days||0)+'" data-baseeff="'+(v.effective_days||0)+'" data-eff="'+(v.effective_days||0)+'" data-pd="'+(v.per_day||0)+'" data-gross="'+(v.gross||0)+'">' +
     '<td class="fw-bold">'+(v.vehicle_number||'')+'</td>' +
-    '<td>'+(v.effective_days||0)+' / '+(v.days||0)+'</td>' +
+    '<td class="veh-eff">'+(v.effective_days||0)+' / '+(v.days||0)+'</td>' +
     '<td><input type="number" step="0.01" class="form-control form-control-sm glass-input veh-ms" value="'+(v.monthly_salary!=null?v.monthly_salary:0)+'" oninput="recalcVehicles()"></td>' +
     '<td class="veh-pd">₹'+Number(v.per_day||0).toLocaleString("en-IN")+'</td>' +
     '<td class="veh-gross fw-bold">₹'+Number(v.gross||0).toLocaleString("en-IN")+'</td>' +
@@ -144,12 +144,26 @@ function _vehRowHtml(v){ v=v||{};
 function _fillVehicles(list){ document.getElementById('psVehicles').innerHTML=(list||[]).map(_vehRowHtml).join('') || '<tr><td colspan="5" class="text-muted small">No vehicle salary for this month</td></tr>'; }
 function recalcVehicles(){
   var dim=parseFloat(document.getElementById('psDaysInMonth').value)||30, total=0;
-  document.getElementById('psVehicles').querySelectorAll('.veh-row').forEach(function(r){
-    var ms=parseFloat(r.querySelector('.veh-ms').value)||0, eff=parseFloat(r.dataset.eff)||0;
+  var rows=[].slice.call(document.getElementById('psVehicles').querySelectorAll('.veh-row'));
+  // Manual Half/Absent in this popup are an OVERRIDE of the attendance-derived values.
+  // Apply only the DELTA from the server values, so unchanged fields reproduce the
+  // server numbers exactly, and distribute the delta across vehicles by their paid days.
+  var half=parseFloat(document.getElementById('psHalfDays').value)||0;
+  var absent=parseFloat(document.getElementById('psAbsentDays').value)||0;
+  var extra=(absent-(window._psOrigAbsent||0))+0.5*(half-(window._psOrigHalf||0));
+  var baseTotal=0; rows.forEach(function(r){ baseTotal+=parseFloat(r.dataset.baseeff)||0; });
+  rows.forEach(function(r){
+    var ms=parseFloat(r.querySelector('.veh-ms').value)||0;
+    var baseEff=parseFloat(r.dataset.baseeff)||0;
+    var share=baseTotal>0 ? extra*(baseEff/baseTotal) : (rows.length? extra/rows.length : 0);
+    var eff=Math.max(0, baseEff-share);
+    eff=Math.round(eff*100)/100;
+    var days=parseFloat(r.dataset.days)||0;
     var pd=dim?ms/dim:0, gross=pd*eff;
+    var effCell=r.querySelector('.veh-eff'); if(effCell){ effCell.textContent=(+eff.toFixed(2))+' / '+(+days.toFixed(2)); }
     r.querySelector('.veh-pd').textContent='₹'+Number(Math.round(pd*100)/100).toLocaleString('en-IN');
     r.querySelector('.veh-gross').textContent='₹'+Number(Math.round(gross*100)/100).toLocaleString('en-IN');
-    r.dataset.pd=pd; r.dataset.gross=gross; total+=gross;
+    r.dataset.eff=eff; r.dataset.pd=pd; r.dataset.gross=gross; total+=gross;
   });
   document.getElementById('psTotalSalary').textContent='₹'+Number(Math.round(total*100)/100).toLocaleString('en-IN');
   window._psVehTotal=total; recalcPayslip();
@@ -186,6 +200,7 @@ async function openPayslip(driverId, month, name){
     setv('psEmpName',d.driver.name); setv('psDesignation',d.driver.designation);
     var mt=d.meta;
     setv('psDaysInMonth',mt.days_in_month); setv('psHalfDays',mt.half_days); setv('psAbsentDays',mt.absent_days);
+    window._psOrigHalf=parseFloat(mt.half_days)||0; window._psOrigAbsent=parseFloat(mt.absent_days)||0;
     _fillVehicles(d.vehicles);
     _fillRows('psEarnings', d.other_earnings); _fillRows('psDeductions', d.deductions);
     _fillHistory(d.history);

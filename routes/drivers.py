@@ -227,6 +227,22 @@ async def vehicle_salaries_api(request: Request, month: str = ""):
         per_day = vsal / dim
         default_driver = str(v.get("DefaultDriver", "")).strip()
         vranges = ranges_by_vehicle.get(vnum, [])
+        # If the vehicle's standing (default) driver has a dated assignment on THIS
+        # vehicle that BEGINS during this month (and isn't already active on day 1),
+        # the standing-driver fallback must not pay them for the days before that
+        # start. So "assigned from the 15th" is paid from the 15th, not the whole
+        # month. A driver already active at month start, or whose only ranges are in
+        # other months, is unaffected (fallback still covers the whole month).
+        dd_start_cap = None
+        if default_driver:
+            _dd = [(s, e) for (dn, s, e) in vranges if dn == default_driver and s]
+            if _dd:
+                _first, _last = month_days[0], month_days[-1]
+                _active_at_start = any(s <= _first and (not e or e >= _first) for s, e in _dd)
+                if not _active_at_start:
+                    _starts = [s for s, e in _dd if _first <= s <= _last]
+                    if _starts:
+                        dd_start_cap = min(_starts)
         # day-by-day: who drove this vehicle each day of the month, weighted by attendance
         assigned_days = defaultdict(int)     # calendar days on the vehicle
         eff_days = defaultdict(float)        # paid days (half=0.5, absent=0)
@@ -246,9 +262,11 @@ async def vehicle_salaries_api(request: Request, month: str = ""):
                     cover = covers[-1][1]
                     if cover not in overridden_by_day.get(dstr, ()):  # not covering elsewhere that day
                         drv_of_day = cover
-                elif default_driver:
+                elif default_driver and not (dd_start_cap and dstr < dd_start_cap):
                     # No range covers this day -> the vehicle's standing (default)
                     # driver gets it, so the monthly salary is never left unattributed.
+                    # Exception: days before the standing driver's own mid-month start
+                    # (dd_start_cap) stay unattributed, so pay begins on the start date.
                     if default_driver not in overridden_by_day.get(dstr, ()):
                         drv_of_day = default_driver
             if drv_of_day:

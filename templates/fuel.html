@@ -30,9 +30,9 @@
             <input type="month" class="form-control glass-input" id="filterMonth" style="width:150px" title="Filter by month" onchange="loadFuel()">
             <input type="date" class="form-control glass-input" id="filterDateFrom" style="width:150px">
             <input type="date" class="form-control glass-input" id="filterDateTo" style="width:150px">
-            <select class="form-select glass-input" id="filterVehicle" style="width:160px"><option value="">All Vehicles</option></select>
-            <select class="form-select glass-input" id="filterDriver" style="width:160px"><option value="">All Drivers</option></select>
-            <select class="form-select glass-input" id="filterFuelType" style="width:140px"><option value="">All Types</option><option>Diesel</option><option>AdBlue</option><option>Engine Oil</option><option>Coolant</option></select>
+            <select class="form-select glass-input" id="filterVehicle" style="width:160px" onchange="loadFuel()"><option value="">All Vehicles</option></select>
+            <select class="form-select glass-input" id="filterDriver" style="width:160px" onchange="loadFuel()"><option value="">All Drivers</option></select>
+            <select class="form-select glass-input" id="filterFuelType" style="width:140px" onchange="loadFuel()"><option value="">All Types</option><option>Diesel</option><option>AdBlue</option><option>Engine Oil</option><option>Coolant</option></select>
             <select class="form-select glass-input" id="filterPaymentStatus" style="width:140px" onchange="loadFuel()"><option value="">Paid &amp; Unpaid</option><option>Paid</option><option>Unpaid</option></select>
             <button class="btn btn-warning btn-sm" onclick="loadFuel()"><i class="bi bi-funnel"></i> Filter</button>
         </div>
