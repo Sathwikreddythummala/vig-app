@@ -16,5 +16,6 @@ httpx==0.28.1
 python-dotenv==1.0.1
 aiofiles==24.1.0
 psycopg[binary]==3.3.4
+pg8000==1.31.8
 twilio
 edge-tts==7.4.2
