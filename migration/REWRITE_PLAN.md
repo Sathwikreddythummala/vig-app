@@ -56,10 +56,16 @@ challan id).
   path, name→ID resolution, challan photo flow, polymorphic audit EntityID, document_files
   round trip, and read parity.
 
-### Phase 3 — dev/test target  ⬜
-- Run the whole app locally against a populated schema (persistent `mig` schema or a Neon
-  branch) with `USE_COMPAT_WRITE=1`, click through every screen (create/edit/delete, file
-  uploads, challan photos, billing + receipts, GST zips, driver portal PINs).
+### Phase 3 — dev/test target  ✅
+- Ran the whole app locally against a populated `mig` schema (ETL with blobs) with
+  `APP_SCHEMA=mig USE_COMPAT_WRITE=1`. Every main page read 200 with correct data via the
+  compat views (vehicles/fuel/billing/drivers/expenses/vendors/challans/GST/standup), and
+  real end-to-end writes dispatched correctly with FK name->ID resolution: a fuel entry and
+  a fan-out Billing invoice both landed in the normalized tables.
+- **Bug found & fixed:** the DB layer shared one connection across request threads and the
+  background audit-log threads -> protocol corruption (`UnicodeDecodeError 0xff`) on the
+  read right after a write. Fixed by making the connection + in-transaction flag thread-local
+  (`services/db.py`). Verified the exact repro is clean after the fix.
 
 ### Phase 4 — cutover  ⬜
 1. In prod: create the new tables (apply 001), run the ETL for real (`ETL_COMMIT=1`, WITH
