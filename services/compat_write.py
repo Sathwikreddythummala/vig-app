@@ -19,6 +19,7 @@ rather than risk a wrong write.
 from services.db import execute
 import decimal
 import datetime
+import uuid
 
 
 # ---------------- coercion ----------------
@@ -230,8 +231,53 @@ WRITERS["OutsideTransactions"] = TxnSlice("outside", "TransID", [
 WRITERS["OutsideTransactions"].derived = _COMMON_VEH
 
 
+# ---- OtherEMIs (single table 'loans'; category != 'vehicle loan' separates it
+#      from the vehicle loans that the Vehicles form owns) ----
+WRITERS["OtherEMIs"] = Table("loans", "EMIID", "loan_id", [
+    ("EMIName", "name", _s), ("Category", "category", _s), ("Description", "description", _s),
+    ("LenderName", "lender", _s), ("TotalAmount", "total_amt", _num), ("DownPayment", "down_payment", _num),
+    ("EMIAmount", "emi_amt", _num), ("EMIDate", "emi_day", _int), ("StartDate", "start_date", _date),
+    ("EndDate", "end_date", _date), ("TotalInstallments", "installments", _int),
+    ("PaidInstallments", "paid_installments", _int), ("Status", "status", _s),
+], derived=lambda v: {"vehicle_id": vehicle_id(v.get("VehicleNumber"))})
+
+
+# ---- OutsideVehicles (vehicles row + its owner party) ----
+class OutsideVehicleWriter:
+    def _owner(self, vals):
+        owner = _s(vals.get("OwnerName"))
+        if not owner:
+            return None
+        oid = _scalar("SELECT party_id FROM parties WHERE kind='owner' AND name=%s", (owner,))
+        if oid:
+            execute("UPDATE parties SET mobile=%s, bank_name=%s, account_no=%s, ifsc=%s, updated_at=now() WHERE party_id=%s",
+                    [_s(vals.get("MobileNumber")), _s(vals.get("BankName")), _s(vals.get("AccountNumber")),
+                     _s(vals.get("IFSCCode")), oid])
+        else:
+            oid = str(uuid.uuid4())
+            execute("INSERT INTO parties (party_id,kind,name,mobile,bank_name,account_no,ifsc,status) VALUES (%s,'owner',%s,%s,%s,%s,%s,%s)",
+                    [oid, owner, _s(vals.get("MobileNumber")), _s(vals.get("BankName")),
+                     _s(vals.get("AccountNumber")), _s(vals.get("IFSCCode")), _s(vals.get("Status")) or "active"])
+        return oid
+
+    def insert(self, vals):
+        oid = self._owner(vals)
+        execute("INSERT INTO vehicles (vehicle_id,vehicle_no,ownership,owner_id,status) VALUES (%s,%s,'outside',%s,%s)",
+                [_s(vals.get("OVID")), _s(vals.get("VehicleNumber")), oid, _s(vals.get("Status")) or "active"])
+
+    def update(self, pk, vals):
+        oid = self._owner(vals) or _scalar("SELECT owner_id FROM vehicles WHERE vehicle_id=%s", (pk,))
+        execute("UPDATE vehicles SET vehicle_no=%s, owner_id=%s, status=%s, updated_at=now() WHERE vehicle_id=%s",
+                [_s(vals.get("VehicleNumber")), oid, _s(vals.get("Status")) or "active", pk])
+
+    def delete(self, pk):
+        execute("DELETE FROM vehicles WHERE vehicle_id=%s", (pk,))
+
+WRITERS["OutsideVehicles"] = OutsideVehicleWriter()
+
+
 # ---- not-yet-built (fan-out / split / document tables) ----
-for _t in ("Vehicles", "Drivers", "OutsideVehicles", "Billing", "Receivables", "OtherEMIs",
+for _t in ("Vehicles", "Drivers", "Billing", "Receivables",
            "DeliveryChallans", "Documents", "ChallanReceipts"):
     WRITERS[_t] = None  # sentinel -> dispatch raises
 
