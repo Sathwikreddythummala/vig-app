@@ -203,6 +203,19 @@ bulk("documents", ["document_id","entity_type","entity_id","doc_type","doc_no","
 bulk("vehicle_assignments", ["vehicle_id","driver_id","start_date","end_date"],
      [(veh_ref(r.get("VehicleNumber"),r.get("VehicleID")),driver_ref(r.get("DriverName"),r.get("DriverID")),
        to_date(r.get("StartDate")),to_date(r.get("EndDate"))) for r in old("VehicleAssignments")])
+# The old "current driver" lives on Vehicles.DefaultDriver (every vehicle has one);
+# the VehicleAssignments sheet is sparse history and misses several vehicles. Ensure
+# each vehicle with a DefaultDriver has exactly one OPEN assignment, filling only the
+# gaps the sheet left (respects the one-open-assignment-per-vehicle unique index).
+_open = {str(row[0]) for row in con.run("SELECT vehicle_id FROM vehicle_assignments WHERE end_date IS NULL")}
+_seed = []
+for r in old("Vehicles"):
+    vid = veh_ref(r.get("VehicleNumber"), r.get("VehicleID"))
+    did = driver_ref(nz(r.get("DefaultDriver")))
+    if vid and did and str(vid) not in _open:
+        _seed.append((vid, did, None, None)); _open.add(str(vid))
+bulk("vehicle_assignments", ["vehicle_id","driver_id","start_date","end_date"], _seed)
+if _seed: notes.append(f"Seeded {len(_seed)} open vehicle assignments from Vehicles.DefaultDriver (sheet had no assignment row).")
 bulk("vehicle_salaries", ["vehicle_id","effective_month","monthly_salary"],
      [(veh_ref(r.get("VehicleNumber"),r.get("VehicleID")),to_month(r.get("EffectiveMonth")),num(r.get("MonthlySalary"))) for r in old("VehicleSalaries")])
 bulk("mileage_reports", ["vehicle_id","month","approved_km","litres"],
