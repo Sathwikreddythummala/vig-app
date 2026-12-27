@@ -152,8 +152,10 @@ def initialize_sheets():
     initialize_db(SHEET_HEADERS)
 
 
-def gen_id(prefix: str) -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:8].upper()}"
+def gen_id(prefix: str = "") -> str:
+    # New schema uses UUID primary keys. The prefix arg is kept for call-site
+    # compatibility but ignored; nothing in the app depends on the old format.
+    return str(uuid.uuid4())
 
 
 def now_str() -> str:
