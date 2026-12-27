@@ -101,7 +101,7 @@ def bulk(table, cols, rows, chunk=300):
     log(f"  + {table}: {done}")
 
 # ---------- clean slate (new tables only) ----------
-NEW = ["document_blobs","receipts","invoice_lines","invoices","transactions","loans","gst_purchases",
+NEW = ["document_files","challan_receipts","receipts","invoice_lines","invoices","transactions","loans","gst_purchases",
        "trip_income","delivery_challans","fuel_entries","attendance","mileage_reports",
        "vehicle_salaries","vehicle_assignments","standup_tasks","standup_notes",
        "audit_logs","documents","settings","vehicles","drivers","parties","users"]
@@ -197,14 +197,7 @@ for r in old("Drivers"):
 for r in old("Documents"):
     docrows.append((nid(),nz(r.get("EntityType")),None,nz(r.get("DocumentType")),None,None,None,None,
                     nz(r.get("FileName")),nz(r.get("DriveURL"))))
-challan_doc, cblob = {}, []
-for r in old("ChallanReceipts"):
-    did = nid(); challan_doc[r.get("ChallanID")] = did
-    docrows.append((did,"challan",None,"Receipt",None,None,None,None,nz(r.get("ChallanID")),None))
-    cblob.append((did, nz(r.get("ChallanID")), nz(r.get("Mime")),
-                  (r.get("Data") if with_blob else None), None, to_ts(r.get("CreatedDate"))))
 bulk("documents", ["document_id","entity_type","entity_id","doc_type","doc_no","issuer","valid_from","expires_on","file_name","file_url"], docrows)
-notes.append("Document/challan file blobs NOT re-hosted; documents.file_url NULL for them. Blobs are in the full backup.")
 
 # ---------- operations ----------
 bulk("vehicle_assignments", ["vehicle_id","driver_id","start_date","end_date"],
@@ -220,10 +213,21 @@ bulk("fuel_entries", ["vehicle_id","driver_id","date","fuel_type","litres","amou
      [(veh_ref(r.get("VehicleNumber")),driver_ref(r.get("DriverName")),to_date(r.get("EntryDate")),nz(r.get("FuelType")) or "Diesel",
        num(r.get("Litres")),num(r.get("Amount")),num(r.get("Kilometre")),nz(r.get("FuelStation")),
        nz(r.get("PaymentMode")) or "Cash",nz(r.get("PaymentStatus")) or "Paid",to_date(r.get("PaidDate"))) for r in old("FuelEntries")])
-bulk("delivery_challans", ["vehicle_id","driver_id","date","dc_no","plant","site","area","qty","out_km","in_km","out_time","in_time","receipt_doc_id"],
-     [(veh_ref(r.get("VehicleNumber")),driver_ref(r.get("DriverName")),to_date(r.get("EntryDate")),nz(r.get("DcNo")),
-       nz(r.get("PlantName")),nz(r.get("SiteName")),nz(r.get("Area")),num(r.get("Qty")),num(r.get("OutKM")),num(r.get("InKM")),
-       nz(r.get("OutTime")),nz(r.get("InTime")),challan_doc.get(r.get("ReceiptFileID"))) for r in old("DeliveryChallans")])
+challan_by_oldid, chrows = {}, []
+for r in old("DeliveryChallans"):
+    cid = nid()
+    if nz(r.get("ChallanID")): challan_by_oldid[r["ChallanID"].strip()] = cid
+    chrows.append((cid, veh_ref(r.get("VehicleNumber")), driver_ref(r.get("DriverName")), to_date(r.get("EntryDate")),
+                   nz(r.get("DcNo")), nz(r.get("PlantName")), nz(r.get("SiteName")), nz(r.get("Area")), num(r.get("Qty")),
+                   num(r.get("OutKM")), num(r.get("InKM")), nz(r.get("OutTime")), nz(r.get("InTime")), None))
+bulk("delivery_challans", ["challan_id","vehicle_id","driver_id","date","dc_no","plant","site","area","qty","out_km","in_km","out_time","in_time","receipt_doc_id"], chrows)
+# challan receipt photos -> challan_receipts (keyed by the new challan id)
+crrows = []
+for r in old("ChallanReceipts"):
+    cid = challan_by_oldid.get((nz(r.get("ChallanID")) or "").strip())
+    if cid:
+        crrows.append((cid, nz(r.get("Mime")), (nz(r.get("Data")) if with_blob else None), to_ts(r.get("CreatedDate"))))
+bulk("challan_receipts", ["challan_id","mime","data","created_at"], crrows)
 bulk("trip_income", ["vehicle_id","driver_id","party_id","date","trip_from","trip_to","material","qty","unit","rate","amount","invoice_no","payment_status","payment_date","description"],
      [(veh_ref(r.get("VehicleNumber")),driver_ref(r.get("DriverName")),vendor_ref(r.get("VendorName")),to_date(r.get("IncomeDate")),
        nz(r.get("TripFrom")),nz(r.get("TripTo")),nz(r.get("Material")),num(r.get("Quantity")),nz(r.get("Unit")),num(r.get("Rate")),
@@ -289,31 +293,27 @@ for r in old("GSTpurchases"):
         num(r.get("Amount")), num(r.get("SGST")), num(r.get("CGST")), num(r.get("TotalAmount")), nz(r.get("CreditTo")), nz(r.get("Description"))))
 bulk("gst_purchases", ["purchase_id","invoice_no","date","company","amount","sgst","cgst","total","credit_to","description"], gstrows)
 
-# ---------- document_files -> documents (+ blob kept 1:1) ----------
+# ---------- document_files -> new document_files (verbatim; remap Vehicle/Driver entity_id to new uuid) ----------
 def old_docfiles():
     meta = ['doc_id','entity_type','entity_id','doc_type','file_name','mime_type','uploaded_by','uploaded_date','description']
     sel = ", ".join(f'"{c}"' for c in meta) + (', "file_data"' if with_blob else '')
     rows = con.run(f'SELECT {sel} FROM public."document_files"')
     names = meta + (['file_data'] if with_blob else [])
     return [dict(zip(names, r)) for r in rows]
-def doc_entity(etype, eid):
-    et = (nz(etype) or '').strip().lower(); key = (nz(eid) or '').strip()
-    if et == 'vehicle': return 'vehicle', veh_by_oldid.get(key)
-    if et == 'driver': return 'driver', driver_by_oldid.get(key)
-    if et == 'gstpurchase': return 'gst_purchase', gst_by_oldid.get(key)
-    if et == 'gstsale': return 'invoice', invoice_by_no.get(key)
-    return (et or None), None
-fdocrows, dfrows, unres = [], [], 0
+dfrows, remap = [], 0
 for r in old_docfiles():
-    did = nid()
-    net, neid = doc_entity(r.get('entity_type'), r.get('entity_id'))
-    if neid is None and nz(r.get('entity_id')): unres += 1
-    fdocrows.append((did, net, neid, nz(r.get('doc_type')), None, None, None, None, nz(r.get('file_name')), None))
-    dfrows.append((did, nz(r.get('file_name')), nz(r.get('mime_type')),
-                   (r.get('file_data') if with_blob else None), user_ref(r.get('uploaded_by')), to_ts(r.get('uploaded_date'))))
-bulk("documents", ["document_id","entity_type","entity_id","doc_type","doc_no","issuer","valid_from","expires_on","file_name","file_url"], fdocrows)
-bulk("document_blobs", ["document_id","file_name","mime_type","file_data","uploaded_by","uploaded_at"], dfrows + cblob, chunk=10)
-if unres: notes.append(f"{unres} document_files rows had an entity link that didn't resolve to a new ID (file kept, entity blank; fix in app).")
+    et = (nz(r.get('entity_type')) or '')
+    eid = r.get('entity_id')
+    key = (nz(eid) or '').strip()
+    if et.lower() == 'vehicle' and key in veh_by_oldid:
+        eid = veh_by_oldid[key]; remap += 1
+    elif et.lower() == 'driver' and key in driver_by_oldid:
+        eid = driver_by_oldid[key]; remap += 1
+    dfrows.append((nz(r.get('doc_id')), et, eid, nz(r.get('doc_type')), nz(r.get('file_name')),
+                   nz(r.get('mime_type')), (r.get('file_data') if with_blob else None),
+                   nz(r.get('uploaded_by')), nz(r.get('uploaded_date')), nz(r.get('description'))))
+bulk("document_files", ["doc_id","entity_type","entity_id","doc_type","file_name","mime_type","file_data","uploaded_by","uploaded_date","description"], dfrows, chunk=10)
+notes.append(f"document_files migrated verbatim ({len(dfrows)} files); {remap} vehicle/driver entity_ids remapped to new UUIDs.")
 if not with_blob: notes.append("DRY RUN skipped file blobs (ETL_SKIP_BLOBS=1); the real run carries the bytes.")
 for r in old("OtherEMIs"):
     loanrows.append((veh_ref(r.get("VehicleNumber")),nz(r.get("EMIName")),nz(r.get("Category")),nz(r.get("LenderName")),
@@ -322,7 +322,7 @@ for r in old("OtherEMIs"):
 bulk("loans", ["vehicle_id","name","category","lender","account_no","total_amt","down_payment","emi_amt","emi_day","start_date","end_date","installments","paid_installments","status","description"], loanrows)
 bulk("settings", ["key","value"], [(nz(r.get("Key")),nz(r.get("Value"))) for r in old("Settings") if nz(r.get("Key"))])
 bulk("audit_logs", ["user_id","action","module","entity_id","details","at"],
-     [(user_ref(r.get("UserEmail")),nz(r.get("Action")),nz(r.get("Module")),None,nz(r.get("Details")),
+     [(user_ref(r.get("UserEmail")),nz(r.get("Action")),nz(r.get("Module")),nz(r.get("EntityID")),nz(r.get("Details")),
        to_date(r.get("Timestamp")) or datetime.datetime.now()) for r in old("AuditLogs")])
 standup_id_of, snrows = {}, []
 for r in old("StandupNotes"):

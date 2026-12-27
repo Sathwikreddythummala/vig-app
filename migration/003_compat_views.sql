@@ -142,17 +142,17 @@ SELECT c.challan_id::text AS "ChallanID", to_char(c.date,'YYYY-MM-DD') AS "Entry
        c.site AS "SiteName", c.area AS "Area", c.qty::text AS "Qty", c.dc_no AS "DcNo",
        c.out_km::text AS "OutKM", c.in_km::text AS "InKM",
        (c.in_km - c.out_km)::text AS "TotalKM", c.out_time AS "OutTime", c.in_time AS "InTime",
-       c.receipt_doc_id::text AS "ReceiptFileID",
+       CASE WHEN EXISTS (SELECT 1 FROM challan_receipts cr WHERE cr.challan_id=c.challan_id)
+            THEN c.challan_id::text ELSE '' END AS "ReceiptFileID",
        to_char(c.created_at,'YYYY-MM-DD HH24:MI:SS') AS "CreatedDate",
        to_char(c.updated_at,'YYYY-MM-DD HH24:MI:SS') AS "UpdatedDate"
 FROM delivery_challans c LEFT JOIN vehicles v ON v.vehicle_id=c.vehicle_id LEFT JOIN drivers d ON d.driver_id=c.driver_id;
 
--- Challan receipt photo blobs (old: ChallanID, Mime, Data, CreatedDate), from the
--- challan's receipt document + its blob.
+-- Challan receipt photos (old: ChallanID, Mime, Data, CreatedDate) from challan_receipts.
 CREATE VIEW "ChallanReceipts" AS
-SELECT c.challan_id::text AS "ChallanID", b.mime_type AS "Mime", b.file_data AS "Data",
-       to_char(b.uploaded_at,'YYYY-MM-DD HH24:MI:SS') AS "CreatedDate"
-FROM delivery_challans c JOIN document_blobs b ON b.document_id=c.receipt_doc_id;
+SELECT challan_id::text AS "ChallanID", mime AS "Mime", data AS "Data",
+       to_char(created_at,'YYYY-MM-DD HH24:MI:SS') AS "CreatedDate"
+FROM challan_receipts;
 
 CREATE VIEW "Income" AS
 SELECT ti.income_id::text AS "IncomeID", to_char(ti.date,'YYYY-MM-DD') AS "IncomeDate",
@@ -259,21 +259,8 @@ SELECT document_id::text AS "DocumentID", entity_type AS "EntityType", entity_id
        to_char(created_at,'YYYY-MM-DD HH24:MI:SS') AS "UploadedDate"
 FROM documents;
 
--- document_files: the app's real attachment store, read directly (not via SHEET_HEADERS).
--- Only file-backed documents (those with a blob) are document_files. entity_type is
--- mapped back to the old capitalised values so `WHERE entity_type='Vehicle'` still matches.
-CREATE VIEW document_files AS
-SELECT d.document_id::text AS doc_id,
-       CASE d.entity_type WHEN 'vehicle' THEN 'Vehicle' WHEN 'driver' THEN 'Driver'
-            WHEN 'gst_purchase' THEN 'GSTPurchase' WHEN 'invoice' THEN 'GSTSale'
-            WHEN 'challan' THEN 'Challan' ELSE initcap(COALESCE(d.entity_type,'')) END AS entity_type,
-       d.entity_id::text AS entity_id, d.doc_type AS doc_type,
-       COALESCE(b.file_name, d.file_name) AS file_name, b.mime_type AS mime_type, b.file_data AS file_data,
-       u.email AS uploaded_by, to_char(b.uploaded_at,'YYYY-MM-DD HH24:MI:SS') AS uploaded_date,
-       NULL::text AS description
-FROM documents d JOIN document_blobs b ON b.document_id=d.document_id
-LEFT JOIN users u ON u.user_id=b.uploaded_by
-WHERE d.entity_type IS DISTINCT FROM 'challan';   -- challan photos belong to ChallanReceipts
+-- (document_files is a real table in the new schema, not a view - the app reads
+--  and writes it directly, unchanged.)
 
 CREATE VIEW "StandupNotes" AS
 SELECT standup_id::text AS "StandupID", to_char(date,'YYYY-MM-DD') AS "Date",

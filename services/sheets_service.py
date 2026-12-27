@@ -2,10 +2,16 @@ from config import settings
 from datetime import datetime
 from zoneinfo import ZoneInfo
 _IST = ZoneInfo("Asia/Kolkata")
+import os
 import uuid
 import time
 import threading
 from services.db import execute, initialize_db
+
+# When the ID-joined schema is live (old names are compat VIEWS, not tables),
+# writes must go through the dispatch layer instead of INSERTing into a view.
+# Off by default so nothing changes until cutover sets USE_COMPAT_WRITE=1.
+USE_COMPAT_WRITE = os.environ.get("USE_COMPAT_WRITE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 SHEET_HEADERS = {
@@ -215,6 +221,11 @@ def build_row(sheet_name: str, vals: dict) -> list:
 
 def append_row(sheet_name: str, row_data: list):
     headers = SHEET_HEADERS[sheet_name]
+    if USE_COMPAT_WRITE:
+        from services import compat_write
+        compat_write.insert_row(sheet_name, dict(zip(headers, row_data)))
+        invalidate_cache(sheet_name)
+        return
     cols = ", ".join(f'"{h}"' for h in headers)
     placeholders = ", ".join(["%s"] * len(headers))
     values = [str(row_data[i]) if i < len(row_data) else "" for i in range(len(headers))]
@@ -226,6 +237,11 @@ def update_row(sheet_name: str, row_id, row_data: list):
     headers = SHEET_HEADERS[sheet_name]
     id_col = headers[0]
     entity_id = str(row_id) if isinstance(row_id, str) else str(row_data[0])
+    if USE_COMPAT_WRITE:
+        from services import compat_write
+        compat_write.update_row(sheet_name, entity_id, dict(zip(headers, row_data)))
+        invalidate_cache(sheet_name)
+        return
     set_clause = ", ".join(f'"{h}" = %s' for h in headers)
     values = [str(row_data[i]) if i < len(row_data) else "" for i in range(len(headers))]
     values.append(entity_id)
@@ -236,6 +252,11 @@ def update_row(sheet_name: str, row_id, row_data: list):
 def delete_row(sheet_name: str, row_id):
     headers = SHEET_HEADERS[sheet_name]
     id_col = headers[0]
+    if USE_COMPAT_WRITE:
+        from services import compat_write
+        compat_write.delete_row(sheet_name, str(row_id))
+        invalidate_cache(sheet_name)
+        return
     execute(f'DELETE FROM "{sheet_name}" WHERE "{id_col}" = %s', (str(row_id),))
     invalidate_cache(sheet_name)
 
@@ -243,6 +264,10 @@ def delete_row(sheet_name: str, row_id):
 def _write_audit_log(row_data):
     try:
         headers = SHEET_HEADERS["AuditLogs"]
+        if USE_COMPAT_WRITE:
+            from services import compat_write
+            compat_write.insert_row("AuditLogs", dict(zip(headers, row_data)))
+            return
         cols = ", ".join(f'"{h}"' for h in headers)
         placeholders = ", ".join(["%s"] * len(headers))
         values = [str(row_data[i]) if i < len(row_data) else "" for i in range(len(headers))]

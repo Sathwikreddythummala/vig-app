@@ -309,17 +309,32 @@ CREATE TABLE documents (
 ALTER TABLE delivery_challans
   ADD CONSTRAINT fk_challan_receipt_doc FOREIGN KEY (receipt_doc_id) REFERENCES documents(document_id);
 
--- Uploaded file blobs (kept in-DB, 1:1 with a documents row). The target intent is
--- file_url in storage; blobs are retained here so no file is lost on migration.
--- Named document_blobs (not document_files) to avoid clashing with the OLD
--- lowercase document_files table during the parallel-run migration.
-CREATE TABLE document_blobs (
-  document_id  uuid PRIMARY KEY REFERENCES documents(document_id) ON DELETE CASCADE,
-  file_name    text,
-  mime_type    text,
-  file_data    bytea,
-  uploaded_by  uuid REFERENCES users(user_id),
-  uploaded_at  timestamptz
+-- Uploaded file attachments. Kept as a real table with the SAME shape the app
+-- already uses (it reads/writes document_files directly), so those paths work
+-- unchanged. This is an attachment store, not a relational table to normalize;
+-- entity_id stays TEXT (a vehicle/driver UUID, or an invoice/purchase number,
+-- exactly as the app keys it).
+CREATE TABLE document_files (
+  doc_id         text PRIMARY KEY,
+  entity_type    text,
+  entity_id      text,
+  doc_type       text,
+  file_name      text,
+  mime_type      text,
+  file_data      bytea,
+  uploaded_by    text,
+  uploaded_date  text,
+  description    text
+);
+CREATE INDEX ix_docfiles_entity ON document_files (entity_type, entity_id);
+
+-- Delivery-challan receipt photos, keyed by the challan id (written before the
+-- challan row exists, read by challan id) - matches how the app uses it.
+CREATE TABLE challan_receipts (
+  challan_id   uuid PRIMARY KEY,
+  mime         text,
+  data         text,                 -- base64-encoded image, as the app stores it
+  created_at   timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE audit_logs (
@@ -327,7 +342,7 @@ CREATE TABLE audit_logs (
   user_id    uuid REFERENCES users(user_id),
   action     text,
   module     text,
-  entity_id  uuid,                     -- polymorphic, no FK
+  entity_id  text,                     -- polymorphic (uuid / invoice no / doc id), kept as text
   details    text,
   at         timestamptz NOT NULL DEFAULT now()
 );

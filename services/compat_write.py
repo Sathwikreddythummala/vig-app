@@ -10,11 +10,11 @@ the correct INSERT/UPDATE/DELETE on the new normalized tables, resolving names
 (a UUID now, see gen_id) and places it under the table's first header, so we use
 it as the new primary key and the app's later references keep matching.
 
-NOTE: fan-out / split tables (Vehicles, Drivers, OutsideVehicles, Billing,
-Receivables, OtherEMIs, DeliveryChallans, Documents, document_files,
-ChallanReceipts) are not yet implemented here - they write to more than one new
-table and are built in the next increment. Their writers raise NotImplementedError
-rather than risk a wrong write.
+Fan-out / split tables (Vehicles, Drivers, OutsideVehicles, Billing, Receivables,
+OtherEMIs, DeliveryChallans) write to more than one new table and have dedicated
+writers here. document_files and challan_receipts are real tables the app reads
+and writes directly (document_files unchanged; challan_receipts via the
+delivery-challans route), so they need no dispatch writer.
 """
 from services.db import execute, transaction
 import decimal
@@ -462,9 +462,28 @@ class DriverWriter:
 WRITERS["Drivers"] = DriverWriter()
 
 
-# ---- not-yet-built (document/challan blob tables) ----
-for _t in ("DeliveryChallans", "Documents", "ChallanReceipts"):
-    WRITERS[_t] = None  # sentinel -> dispatch raises
+# ---- DeliveryChallans (challan row; receipt photo handled separately by the route) ----
+class ChallanWriter(Table):
+    def delete(self, pk):
+        execute("DELETE FROM challan_receipts WHERE challan_id=%s", (pk,))
+        super().delete(pk)
+
+WRITERS["DeliveryChallans"] = ChallanWriter("delivery_challans", "ChallanID", "challan_id", [
+    ("EntryDate", "date", _date), ("DcNo", "dc_no", _s), ("PlantName", "plant", _s), ("SiteName", "site", _s),
+    ("Area", "area", _s), ("Qty", "qty", _num), ("OutKM", "out_km", _num), ("InKM", "in_km", _num),
+    ("OutTime", "out_time", _s), ("InTime", "in_time", _s),
+], derived=lambda v: {"vehicle_id": vehicle_id(v.get("VehicleNumber")), "driver_id": driver_id(v.get("DriverName"))})
+
+# ---- AuditLogs (append-only; never updated) ----
+WRITERS["AuditLogs"] = Table("audit_logs", "LogID", "log_id", [
+    ("Action", "action", _s), ("Module", "module", _s), ("EntityID", "entity_id", _s), ("Details", "details", _s),
+], derived=lambda v: {"user_id": user_id(v.get("UserEmail")), "at": (_s(v.get("Timestamp")) or None)})
+
+# Documents and ChallanReceipts are written by the app via direct SQL (not append_row):
+# document_files is a real table (works unchanged); challan_receipts is written by the
+# delivery-challans route. No dispatch writer is needed, so leave them unmapped.
+for _t in ("Documents", "ChallanReceipts"):
+    WRITERS[_t] = None  # sentinel -> dispatch raises if ever called
 
 
 # ---------------- dispatch ----------------

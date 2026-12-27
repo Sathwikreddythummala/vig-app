@@ -294,9 +294,9 @@ async def challans_create(request: Request):
                 if not mime.startswith("image/"):
                     mime = "image/jpeg"
                 execute(
-                    'INSERT INTO "ChallanReceipts" ("ChallanID","Mime","Data","CreatedDate") '
-                    'VALUES (%s,%s,%s,%s)',
-                    (cid, mime, _b64.standard_b64encode(content).decode(), now_str()),
+                    'INSERT INTO challan_receipts (challan_id, mime, data) '
+                    'VALUES (%s,%s,%s)',
+                    (cid, mime, _b64.standard_b64encode(content).decode()),
                 )
                 receipt_file_id = cid
         except Exception:
