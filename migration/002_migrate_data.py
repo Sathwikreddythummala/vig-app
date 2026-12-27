@@ -150,11 +150,11 @@ for r in old("Drivers"):
     drows.append((did,nz(r.get("EmployeeType")),nz(r.get("DriverName")),nz(r.get("Email")),nz(r.get("MobileNumber")),
                   nz(r.get("EmergencyContact")),nz(r.get("Address")),nz(r.get("AadhaarNumber")),nz(r.get("BankName")),
                   nz(r.get("AccountNumber")),nz(r.get("IFSCCode")),num(r.get("Salary")),to_date(r.get("JoiningDate")),
-                  to_date(r.get("ExitDate")),nz(r.get("Status")) or "active",hash_pin(r.get("PortalPIN"))))
+                  to_date(r.get("ExitDate")),nz(r.get("Status")) or "active",nz(r.get("PortalPIN"))))
     if nz(r.get("DriverName")): driver_by_name[r["DriverName"].strip()] = did
     if nz(r.get("DriverID")): driver_by_oldid[r["DriverID"].strip()] = did
 bulk("drivers", ["driver_id","employee_type","name","email","mobile","emergency_contact","address","aadhaar_no",
-                 "bank_name","account_no","ifsc","salary","joining_date","exit_date","status","pin_hash"], drows)
+                 "bank_name","account_no","ifsc","salary","joining_date","exit_date","status","portal_pin"], drows)
 def driver_ref(name=None, old_id=None):
     if nz(old_id) and old_id.strip() in driver_by_oldid: return driver_by_oldid[old_id.strip()]
     if nz(name): return driver_by_name.get(name.strip())

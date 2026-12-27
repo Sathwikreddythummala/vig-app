@@ -94,7 +94,7 @@ SELECT
   d.status AS "Status", to_char(d.exit_date,'YYYY-MM-DD') AS "ExitDate",
   (SELECT vv.vehicle_no FROM vehicle_assignments a JOIN vehicles vv ON vv.vehicle_id=a.vehicle_id
      WHERE a.driver_id=d.driver_id AND a.end_date IS NULL ORDER BY a.start_date DESC NULLS LAST LIMIT 1) AS "AssignedVehicle",
-  ''::text AS "PortalPIN",   -- now stored only as a hash (pin_hash); never shown
+  d.portal_pin AS "PortalPIN",   -- not a secret (usually last 4 of vehicle no; admin views it)
   to_char(d.created_at,'YYYY-MM-DD HH24:MI:SS') AS "CreatedDate",
   to_char(d.updated_at,'YYYY-MM-DD HH24:MI:SS') AS "UpdatedDate"
 FROM drivers d;

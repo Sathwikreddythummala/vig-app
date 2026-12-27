@@ -67,7 +67,7 @@ CREATE TABLE drivers (
   joining_date     date,
   exit_date        date,
   status           text DEFAULT 'active',
-  pin_hash         text,                 -- hashed driver PIN, never plaintext
+  portal_pin       text,                 -- app PIN fallback; NOT a secret (admin views it; usually = last 4 of vehicle no)
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now()
 );

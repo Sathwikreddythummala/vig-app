@@ -16,7 +16,7 @@ ChallanReceipts) are not yet implemented here - they write to more than one new
 table and are built in the next increment. Their writers raise NotImplementedError
 rather than risk a wrong write.
 """
-from services.db import execute
+from services.db import execute, transaction
 import decimal
 import datetime
 import uuid
@@ -90,6 +90,21 @@ def vendor_id(name):
 def user_id(email):
     email = _s(email)
     return _scalar("SELECT user_id FROM users WHERE lower(email)=lower(%s)", (email,)) if email else None
+
+
+def _upsert_doc(entity_type, entity_id, doc_type, doc_no=None, issuer=None, valid_from=None, expires_on=None):
+    """Create/update a documents row for an entity's typed doc (RC, Insurance, License...)."""
+    if not entity_id:
+        return
+    existing = _scalar("SELECT document_id FROM documents WHERE entity_type=%s AND entity_id=%s AND doc_type=%s LIMIT 1",
+                       (entity_type, entity_id, doc_type))
+    if existing:
+        execute("UPDATE documents SET doc_no=%s, issuer=%s, valid_from=%s, expires_on=%s, updated_at=now() WHERE document_id=%s",
+                [doc_no, issuer, valid_from, expires_on, existing])
+    else:
+        execute("INSERT INTO documents (document_id,entity_type,entity_id,doc_type,doc_no,issuer,valid_from,expires_on) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                [str(uuid.uuid4()), entity_type, entity_id, doc_type, doc_no, issuer, valid_from, expires_on])
 
 
 # ---------------- generic single-table writer ----------------
@@ -276,9 +291,179 @@ class OutsideVehicleWriter:
 WRITERS["OutsideVehicles"] = OutsideVehicleWriter()
 
 
-# ---- not-yet-built (fan-out / split / document tables) ----
-for _t in ("Vehicles", "Drivers", "Billing", "Receivables",
-           "DeliveryChallans", "Documents", "ChallanReceipts"):
+# ---- Receivables -> receipts (BillID is the invoice_line's id) ----
+WRITERS["Receivables"] = Table("receipts", "ReceivableID", "receipt_id", [
+    ("ReceiveDate", "date", _date), ("PaymentMonth", "payment_month", _month), ("Amount", "amount", _num),
+    ("PaymentMode", "payment_mode", _s), ("ReferenceNumber", "reference_no", _s), ("Description", "description", _s),
+], derived=lambda v: {"line_id": _s(v.get("BillID"))})
+
+
+# ---- Billing -> upsert invoice (by InvoiceNumber) + its line (line_id = BillID) ----
+class BillingWriter:
+    def _invoice(self, vals):
+        inv_no = (_s(vals.get("InvoiceNumber")) or "").upper()
+        if not inv_no:
+            return None
+        f = dict(party_id=vendor_id(vals.get("VendorName")), bill_type=_s(vals.get("BillType")),
+                 invoice_date=_date(vals.get("InvoiceDate")), working_month=_month(vals.get("WorkingMonth")),
+                 payment_month=_month(vals.get("PaymentMonth")),
+                 description=_s(vals.get("InvoiceDescription")) or _s(vals.get("Description")))
+        iid = _scalar("SELECT invoice_id FROM invoices WHERE invoice_no=%s", (inv_no,))
+        if iid:
+            sets = ", ".join(f"{k}=%s" for k in f)
+            execute(f"UPDATE invoices SET {sets}, updated_at=now() WHERE invoice_id=%s", list(f.values()) + [iid])
+        else:
+            iid = str(uuid.uuid4())
+            cols = ["invoice_id", "invoice_no"] + list(f)
+            execute(f"INSERT INTO invoices ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+                    [iid, inv_no] + list(f.values()))
+        return iid
+
+    def _line_fields(self, vals):
+        return dict(vehicle_id=vehicle_id(vals.get("VehicleNumber")), fixed_amt=_num(vals.get("FixedAmount")),
+                    variable_amt=_num(vals.get("VariableAmount")), traffic_challan=_num(vals.get("TrafficChallan")),
+                    tolls=_num(vals.get("Tollgates")), sgst=_num(vals.get("SGST")), cgst=_num(vals.get("CGST")),
+                    tds=_num(vals.get("TDS")), total=_num(vals.get("TotalAmount")), description=_s(vals.get("Description")))
+
+    def insert(self, vals):
+        iid = self._invoice(vals)
+        f = self._line_fields(vals)
+        f.update(line_id=_s(vals.get("BillID")), invoice_id=iid)
+        cols = list(f)
+        execute(f"INSERT INTO invoice_lines ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})", list(f.values()))
+
+    def update(self, pk, vals):
+        iid = self._invoice(vals)
+        f = self._line_fields(vals)
+        if iid:
+            f["invoice_id"] = iid
+        f["updated_at"] = datetime.datetime.now()
+        sets = ", ".join(f"{k}=%s" for k in f)
+        execute(f"UPDATE invoice_lines SET {sets} WHERE line_id=%s", list(f.values()) + [pk])
+
+    def delete(self, pk):
+        iid = _scalar("SELECT invoice_id FROM invoice_lines WHERE line_id=%s", (pk,))
+        execute("DELETE FROM invoice_lines WHERE line_id=%s", (pk,))
+        if iid and not _scalar("SELECT 1 FROM invoice_lines WHERE invoice_id=%s LIMIT 1", (iid,)):
+            execute("DELETE FROM invoices WHERE invoice_id=%s", (iid,))
+
+WRITERS["Billing"] = BillingWriter()
+
+
+# ---- Vehicles (own) -> vehicles + salary history + docs + vehicle loan ----
+class VehicleWriter:
+    _DOCS = [("RC", "RCNumber", None, None, "RCExpiry"),
+             ("Insurance", "InsurancePolicyNumber", "InsuranceCompany", "InsuranceStartDate", "InsuranceExpiryDate"),
+             ("Permit", "PermitNumber", None, None, "PermitExpiryDate"),
+             ("Fitness", None, None, None, "FitnessExpiryDate"),
+             ("PUC", None, None, None, "PUCExpiryDate")]
+
+    def _side(self, vid, vals):
+        sal = _num(vals.get("MonthlySalary"))
+        if sal is not None:
+            execute("INSERT INTO vehicle_salaries (salary_id,vehicle_id,effective_month,monthly_salary) VALUES (%s,%s,%s,%s) "
+                    "ON CONFLICT (vehicle_id,effective_month) DO UPDATE SET monthly_salary=EXCLUDED.monthly_salary, updated_at=now()",
+                    [str(uuid.uuid4()), vid, datetime.date.today().replace(day=1), sal])
+        for dt, no, iss, vf, exp in self._DOCS:
+            n = _s(vals.get(no)) if no else None
+            i = _s(vals.get(iss)) if iss else None
+            vfd = _date(vals.get(vf)) if vf else None
+            ex = _date(vals.get(exp)) if exp else None
+            if n or i or ex:
+                _upsert_doc("vehicle", vid, dt, n, i, vfd, ex)
+        if (_s(vals.get("LoanAvailable")) or "").lower() == "yes" or _num(vals.get("EMIAmount")) is not None:
+            f = dict(lender=_s(vals.get("BankName")), account_no=_s(vals.get("LoanAccountNumber")),
+                     emi_amt=_num(vals.get("EMIAmount")), emi_day=_int(vals.get("EMIDate")),
+                     start_date=_date(vals.get("LoanStartDate")), end_date=_date(vals.get("LoanEndDate")))
+            existing = _scalar("SELECT loan_id FROM loans WHERE vehicle_id=%s AND category='vehicle loan' LIMIT 1", (vid,))
+            if existing:
+                sets = ", ".join(f"{k}=%s" for k in f)
+                execute(f"UPDATE loans SET {sets}, updated_at=now() WHERE loan_id=%s", list(f.values()) + [existing])
+            else:
+                cols = ["loan_id", "vehicle_id", "category"] + list(f)
+                execute(f"INSERT INTO loans ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+                        [str(uuid.uuid4()), vid, "vehicle loan"] + list(f.values()))
+
+    def insert(self, vals):
+        vid = _s(vals.get("VehicleID"))
+        execute("INSERT INTO vehicles (vehicle_id,vehicle_no,type,status,ownership,default_vendor_id,allowed_mileage,diesel_rate) "
+                "VALUES (%s,%s,%s,%s,'own',%s,%s,%s)",
+                [vid, _s(vals.get("VehicleNumber")), _s(vals.get("VehicleType")), _s(vals.get("VehicleStatus")) or "active",
+                 vendor_id(vals.get("DefaultVendor")), _num(vals.get("AllowedMileage")), _num(vals.get("DieselRate"))])
+        self._side(vid, vals)
+
+    def update(self, pk, vals):
+        execute("UPDATE vehicles SET vehicle_no=%s, type=%s, status=%s, default_vendor_id=%s, allowed_mileage=%s, diesel_rate=%s, updated_at=now() "
+                "WHERE vehicle_id=%s",
+                [_s(vals.get("VehicleNumber")), _s(vals.get("VehicleType")), _s(vals.get("VehicleStatus")) or "active",
+                 vendor_id(vals.get("DefaultVendor")), _num(vals.get("AllowedMileage")), _num(vals.get("DieselRate")), pk])
+        self._side(pk, vals)
+
+    def delete(self, pk):
+        # keep financial history (unlink), drop vehicle-owned rows
+        for t in ("fuel_entries", "transactions", "delivery_challans", "trip_income", "invoice_lines"):
+            execute(f"UPDATE {t} SET vehicle_id=NULL WHERE vehicle_id=%s", (pk,))
+        execute("DELETE FROM documents WHERE entity_type='vehicle' AND entity_id=%s", (pk,))
+        execute("DELETE FROM loans WHERE vehicle_id=%s AND category='vehicle loan'", (pk,))
+        execute("DELETE FROM vehicle_salaries WHERE vehicle_id=%s", (pk,))
+        execute("DELETE FROM mileage_reports WHERE vehicle_id=%s", (pk,))
+        execute("DELETE FROM vehicle_assignments WHERE vehicle_id=%s", (pk,))
+        execute("DELETE FROM vehicles WHERE vehicle_id=%s", (pk,))
+
+WRITERS["Vehicles"] = VehicleWriter()
+
+
+# ---- Drivers -> drivers + licence doc (PortalPIN stored as-is, not a secret) ----
+class DriverWriter:
+    _COLS = [("EmployeeType", "employee_type"), ("DriverName", "name"), ("Email", "email"), ("MobileNumber", "mobile"),
+             ("EmergencyContact", "emergency_contact"), ("Address", "address"), ("AadhaarNumber", "aadhaar_no"),
+             ("BankName", "bank_name"), ("AccountNumber", "account_no"), ("IFSCCode", "ifsc"), ("PortalPIN", "portal_pin")]
+
+    def _licence(self, did, vals):
+        dln = _s(vals.get("DrivingLicenseNumber"))
+        exp = _date(vals.get("LicenseExpiryDate"))
+        if dln or exp:
+            _upsert_doc("driver", did, "License", dln, None, None, exp)
+
+    def insert(self, vals):
+        did = _s(vals.get("DriverID"))
+        cols = {"driver_id": did}
+        for old, new in self._COLS:
+            cols[new] = _s(vals.get(old))
+        cols["salary"] = _num(vals.get("Salary"))
+        cols["joining_date"] = _date(vals.get("JoiningDate"))
+        cols["exit_date"] = _date(vals.get("ExitDate"))
+        cols["status"] = _s(vals.get("Status")) or "active"
+        c = list(cols)
+        execute(f"INSERT INTO drivers ({', '.join(c)}) VALUES ({', '.join(['%s'] * len(c))})", list(cols.values()))
+        self._licence(did, vals)
+
+    def update(self, pk, vals):
+        cols = {}
+        for old, new in self._COLS:
+            cols[new] = _s(vals.get(old))
+        cols["salary"] = _num(vals.get("Salary"))
+        cols["joining_date"] = _date(vals.get("JoiningDate"))
+        cols["exit_date"] = _date(vals.get("ExitDate"))
+        cols["status"] = _s(vals.get("Status")) or "active"
+        cols["updated_at"] = datetime.datetime.now()
+        sets = ", ".join(f"{k}=%s" for k in cols)
+        execute(f"UPDATE drivers SET {sets} WHERE driver_id=%s", list(cols.values()) + [pk])
+        self._licence(pk, vals)
+
+    def delete(self, pk):
+        for t in ("fuel_entries", "transactions", "delivery_challans", "trip_income"):
+            execute(f"UPDATE {t} SET driver_id=NULL WHERE driver_id=%s", (pk,))
+        execute("DELETE FROM documents WHERE entity_type='driver' AND entity_id=%s", (pk,))
+        execute("DELETE FROM attendance WHERE driver_id=%s", (pk,))
+        execute("DELETE FROM vehicle_assignments WHERE driver_id=%s", (pk,))
+        execute("DELETE FROM drivers WHERE driver_id=%s", (pk,))
+
+WRITERS["Drivers"] = DriverWriter()
+
+
+# ---- not-yet-built (document/challan blob tables) ----
+for _t in ("DeliveryChallans", "Documents", "ChallanReceipts"):
     WRITERS[_t] = None  # sentinel -> dispatch raises
 
 
@@ -287,16 +472,19 @@ def insert_row(sheet, vals):
     w = WRITERS.get(sheet)
     if w is None:
         _notimpl()
-    w.insert(vals)
+    with transaction():
+        w.insert(vals)
 
 def update_row(sheet, pk, vals):
     w = WRITERS.get(sheet)
     if w is None:
         _notimpl()
-    w.update(pk, vals)
+    with transaction():
+        w.update(pk, vals)
 
 def delete_row(sheet, pk):
     w = WRITERS.get(sheet)
     if w is None:
         _notimpl()
-    w.delete(pk)
+    with transaction():
+        w.delete(pk)

@@ -5,10 +5,12 @@ pg8000 driver when psycopg's native libpq is unavailable (e.g. local machines
 where an OS policy blocks the native wrapper). The execute() interface, %s
 parameter style, and dict-row results are identical for both drivers.
 """
+from contextlib import contextmanager
 from config import settings
 
 _conn = None
 _driver = None
+_in_tx = False
 
 
 def _connect():
@@ -57,13 +59,32 @@ def execute(sql, params=None, fetch=False):
                     return rows  # already dict rows via row_factory
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, r)) for r in rows]
-            conn.commit()
+            if not _in_tx:
+                conn.commit()
             return None
         finally:
             cur.close()
     except Exception:
+        if not _in_tx:
+            conn.rollback()
+        raise
+
+
+@contextmanager
+def transaction():
+    """Run several execute() calls atomically. Within the block, execute() does
+    not auto-commit; the whole block commits on success or rolls back on error."""
+    global _in_tx
+    conn = get_conn()
+    _in_tx = True
+    try:
+        yield
+        conn.commit()
+    except Exception:
         conn.rollback()
         raise
+    finally:
+        _in_tx = False
 
 
 def initialize_db(sheet_headers: dict):
