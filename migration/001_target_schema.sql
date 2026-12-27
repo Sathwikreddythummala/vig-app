@@ -282,6 +282,7 @@ CREATE TABLE loans (
   start_date    date,
   end_date      date,
   installments  int,
+  paid_installments int,                                  -- historical count carried from OtherEMIs
   status        text DEFAULT 'active',
   description   text,
   created_at    timestamptz NOT NULL DEFAULT now(),

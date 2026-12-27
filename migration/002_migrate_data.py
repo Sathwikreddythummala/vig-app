@@ -32,6 +32,7 @@ if _schema:
     con.run(f"SET search_path TO {_schema}, public")
 
 notes, cnt = [], {}
+with_blob = os.getenv("ETL_SKIP_BLOBS") != "1"   # skip file bytes for fast dry-runs
 def log(m): print(m, flush=True)
 def nid(): return str(uuid.uuid4())
 
@@ -176,7 +177,7 @@ for r in old("Vehicles"):
     if nz(r.get("LoanAvailable")) or num(r.get("EMIAmount")):
         loanrows.append((vid,None,"vehicle loan",nz(r.get("BankName")),nz(r.get("LoanAccountNumber")),None,None,
                          num(r.get("EMIAmount")),as_int(r.get("EMIDate")),to_date(r.get("LoanStartDate")),
-                         to_date(r.get("LoanEndDate")),None,"active",None))
+                         to_date(r.get("LoanEndDate")),None,None,"active",None))
 for r in old("OutsideVehicles"):
     vid = nid()
     vrows.append((vid,nz(r.get("VehicleNumber")),None,nz(r.get("Status")) or "active","outside",
@@ -196,10 +197,12 @@ for r in old("Drivers"):
 for r in old("Documents"):
     docrows.append((nid(),nz(r.get("EntityType")),None,nz(r.get("DocumentType")),None,None,None,None,
                     nz(r.get("FileName")),nz(r.get("DriveURL"))))
-challan_doc = {}
+challan_doc, cblob = {}, []
 for r in old("ChallanReceipts"):
     did = nid(); challan_doc[r.get("ChallanID")] = did
-    docrows.append((did,"challan",None,"Receipt",None,None,None,None,nz(r.get("Mime")),None))
+    docrows.append((did,"challan",None,"Receipt",None,None,None,None,nz(r.get("ChallanID")),None))
+    cblob.append((did, nz(r.get("ChallanID")), nz(r.get("Mime")),
+                  (r.get("Data") if with_blob else None), None, to_ts(r.get("CreatedDate"))))
 bulk("documents", ["document_id","entity_type","entity_id","doc_type","doc_no","issuer","valid_from","expires_on","file_name","file_url"], docrows)
 notes.append("Document/challan file blobs NOT re-hosted; documents.file_url NULL for them. Blobs are in the full backup.")
 
@@ -287,7 +290,6 @@ for r in old("GSTpurchases"):
 bulk("gst_purchases", ["purchase_id","invoice_no","date","company","amount","sgst","cgst","total","credit_to","description"], gstrows)
 
 # ---------- document_files -> documents (+ blob kept 1:1) ----------
-with_blob = os.getenv("ETL_SKIP_BLOBS") != "1"
 def old_docfiles():
     meta = ['doc_id','entity_type','entity_id','doc_type','file_name','mime_type','uploaded_by','uploaded_date','description']
     sel = ", ".join(f'"{c}"' for c in meta) + (', "file_data"' if with_blob else '')
@@ -310,14 +312,14 @@ for r in old_docfiles():
     dfrows.append((did, nz(r.get('file_name')), nz(r.get('mime_type')),
                    (r.get('file_data') if with_blob else None), user_ref(r.get('uploaded_by')), to_ts(r.get('uploaded_date'))))
 bulk("documents", ["document_id","entity_type","entity_id","doc_type","doc_no","issuer","valid_from","expires_on","file_name","file_url"], fdocrows)
-bulk("document_blobs", ["document_id","file_name","mime_type","file_data","uploaded_by","uploaded_at"], dfrows, chunk=10)
+bulk("document_blobs", ["document_id","file_name","mime_type","file_data","uploaded_by","uploaded_at"], dfrows + cblob, chunk=10)
 if unres: notes.append(f"{unres} document_files rows had an entity link that didn't resolve to a new ID (file kept, entity blank; fix in app).")
 if not with_blob: notes.append("DRY RUN skipped file blobs (ETL_SKIP_BLOBS=1); the real run carries the bytes.")
 for r in old("OtherEMIs"):
     loanrows.append((veh_ref(r.get("VehicleNumber")),nz(r.get("EMIName")),nz(r.get("Category")),nz(r.get("LenderName")),
         None,num(r.get("TotalAmount")),num(r.get("DownPayment")),num(r.get("EMIAmount")),as_int(r.get("EMIDate")),
-        to_date(r.get("StartDate")),to_date(r.get("EndDate")),as_int(r.get("TotalInstallments")),nz(r.get("Status")) or "active",nz(r.get("Description"))))
-bulk("loans", ["vehicle_id","name","category","lender","account_no","total_amt","down_payment","emi_amt","emi_day","start_date","end_date","installments","status","description"], loanrows)
+        to_date(r.get("StartDate")),to_date(r.get("EndDate")),as_int(r.get("TotalInstallments")),as_int(r.get("PaidInstallments")),nz(r.get("Status")) or "active",nz(r.get("Description"))))
+bulk("loans", ["vehicle_id","name","category","lender","account_no","total_amt","down_payment","emi_amt","emi_day","start_date","end_date","installments","paid_installments","status","description"], loanrows)
 bulk("settings", ["key","value"], [(nz(r.get("Key")),nz(r.get("Value"))) for r in old("Settings") if nz(r.get("Key"))])
 bulk("audit_logs", ["user_id","action","module","entity_id","details","at"],
      [(user_ref(r.get("UserEmail")),nz(r.get("Action")),nz(r.get("Module")),None,nz(r.get("Details")),
