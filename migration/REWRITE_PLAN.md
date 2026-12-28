@@ -67,11 +67,49 @@ challan id).
   read right after a write. Fixed by making the connection + in-transaction flag thread-local
   (`services/db.py`). Verified the exact repro is clean after the fix.
 
-### Phase 4 — cutover  ⬜
-1. In prod: create the new tables (apply 001), run the ETL for real (`ETL_COMMIT=1`, WITH
-   blobs — no `ETL_SKIP_BLOBS`).
-2. Rename the old CamelCase tables out of the way, apply 003 (views take the old names).
-3. Deploy with `USE_COMPAT_WRITE=1`. Verify. Then drop the renamed old tables.
+### Phase 4 — cutover  ⬜  (APP_SCHEMA swap — instant rollback)
+
+**Approach:** build the new schema `v2` *alongside* the untouched `public`, then point the
+app at it with env vars. `services/db.py` already does `SET search_path TO <APP_SCHEMA>, public`
+for both psycopg (Render) and pg8000. The live `public` old tables are never touched, so
+rollback = unset one env var + redeploy. Chosen over renaming tables in `public` (the old
+sketch) because it is non-destructive and reversible in seconds.
+
+**Coupling constraint:** the branch code assumes the new schema (e.g. `routes/delivery_challans.py`
+writes `challan_receipts` and reads the `"ChallanReceipts"` compat view; `sheets_service`/compat
+writes need the normalized tables). So the `main` merge (Render deploy) and the env flip
+(`APP_SCHEMA=v2` + `USE_COMPAT_WRITE=1`) MUST happen together — do NOT deploy the code with the
+env unset. (`/__devlogin` is working-tree only, never committed — confirmed clean.)
+
+**Pre-flight (no prod impact):** confirm branch verified; pick schema name `v2` and a low-write
+window (~20–30 min, no data entry); the verify sweep is ready.
+
+**Cutover window (in order):**
+1. Freeze writes — stop entering data for the window (optionally a maintenance/read-only banner).
+2. Fresh backup — run the existing pg_dump backup (the one that writes the Drive `.sql.gz`), keep it.
+3. Build `v2` in prod — `CREATE SCHEMA v2`; apply `001`; run `002` with `TARGET_SCHEMA=v2 ETL_COMMIT=1`
+   **WITH blobs** (no `ETL_SKIP_BLOBS`); apply `003`. (~minutes; reads live `public`.)
+4. Verify `v2` vs `public` — per-table counts + money sums + 205 doc files + 4 challan photos.
+   Must be exact except the intended deltas: VehicleAssignments +7 (driver seed), Vendors +3
+   (auto-created invoice clients), Documents +1 (synthesized licence doc). Abort on anything else.
+5. Deploy + flip together — merge `feature/db-id-schema` → `main` (Render auto-deploys) AND set
+   Render env `APP_SCHEMA=v2`, `USE_COMPAT_WRITE=1`.
+6. Smoke test on prod — real Google admin login; load every page and check totals; add a test fuel
+   entry + a test challan WITH a photo, confirm save→read-back→present in `v2`, then delete them;
+   confirm a driver-portal PIN login.
+7. Unfreeze.
+
+**Rollback:** unset `APP_SCHEMA` + `USE_COMPAT_WRITE` on Render and redeploy → instantly back on the
+untouched `public` old tables (freeze means `public` never changed during the window). Bad code →
+revert the `main` merge.
+
+**Post-cutover (after 1–2 days):** in-app fixes for 3 invoices (VIG-91, VIG-05(1), VIG-75) and a
+glance at the 3 auto-created vendors; then move old CamelCase tables to a `legacy` schema (cold
+backup) and drop later. Steady state keeps `APP_SCHEMA=v2` + `USE_COMPAT_WRITE=1` (the strangler
+layer); a later refactor can retire the compat views by porting routes to the new schema natively.
+
+**Only-you steps:** Render env changes + triggering the deploy (no Render access here; deploys only
+on explicit go-ahead), picking the window, and the backup command.
 
 ## Known manual-fix items (post-migration, in-app)
 - 3 invoices (VIG-91, VIG-05(1), VIG-75) with inconsistent line date/month (header took the
