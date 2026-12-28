@@ -211,7 +211,7 @@ FROM gst_purchases;
 CREATE VIEW "Billing" AS
 SELECT l.line_id::text AS "BillID", i.invoice_no AS "InvoiceNumber", i.bill_type AS "BillType",
        to_char(i.invoice_date,'YYYY-MM-DD') AS "InvoiceDate", to_char(i.payment_month,'YYYY-MM') AS "PaymentMonth",
-       to_char(i.working_month,'YYYY-MM') AS "WorkingMonth", v.vehicle_no AS "VehicleNumber", p.name AS "VendorName",
+       to_char(i.working_month,'YYYY-MM') AS "WorkingMonth", COALESCE(v.vehicle_no, l.vehicle_label) AS "VehicleNumber", p.name AS "VendorName",
        l.fixed_amt::text AS "FixedAmount", l.variable_amt::text AS "VariableAmount",
        l.traffic_challan::text AS "TrafficChallan", l.tolls::text AS "Tollgates",
        (COALESCE(l.fixed_amt,0)+COALESCE(l.variable_amt,0)+COALESCE(l.traffic_challan,0)+COALESCE(l.tolls,0))::text AS "SubTotal",

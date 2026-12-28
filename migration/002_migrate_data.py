@@ -297,11 +297,13 @@ for invno, rows in by_inv.items():
                     to_month(head.get("PaymentMonth")),nz(head.get("InvoiceDescription")) or nz(head.get("Description"))))
     for b in rows:
         lid = nid(); line_id_of_bill[b.get("BillID")] = lid
-        linerows.append((lid,iid,veh_ref(b.get("VehicleNumber")),num(b.get("FixedAmount")),num(b.get("VariableAmount")),
+        vid = veh_ref(b.get("VehicleNumber"))
+        vlabel = None if vid else nz(b.get("VehicleNumber"))   # keep free-text vehicle (e.g. "Multiple") when not a real vehicle
+        linerows.append((lid,iid,vid,vlabel,num(b.get("FixedAmount")),num(b.get("VariableAmount")),
                          num(b.get("TrafficChallan")),num(b.get("Tollgates")),num(b.get("SGST")),num(b.get("CGST")),
                          num(b.get("TDS")),num(b.get("TotalAmount")),nz(b.get("Description"))))
 bulk("invoices", ["invoice_id","invoice_no","party_id","bill_type","invoice_date","working_month","payment_month","description"], invrows)
-bulk("invoice_lines", ["line_id","invoice_id","vehicle_id","fixed_amt","variable_amt","traffic_challan","tolls","sgst","cgst","tds","total","description"], linerows)
+bulk("invoice_lines", ["line_id","invoice_id","vehicle_id","vehicle_label","fixed_amt","variable_amt","traffic_challan","tolls","sgst","cgst","tds","total","description"], linerows)
 rcpt, skipped_r = [], 0
 for r in old("Receivables"):
     lid = line_id_of_bill.get(r.get("BillID"))

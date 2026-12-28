@@ -227,6 +227,7 @@ CREATE TABLE invoice_lines (
   line_id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   invoice_id      uuid NOT NULL REFERENCES invoices(invoice_id) ON DELETE CASCADE,
   vehicle_id      uuid REFERENCES vehicles(vehicle_id),
+  vehicle_label   text,                                      -- free-text vehicle when not a real vehicle row (e.g. "Multiple")
   fixed_amt       numeric(12,2) DEFAULT 0,
   variable_amt    numeric(12,2) DEFAULT 0,
   traffic_challan numeric(12,2) DEFAULT 0,

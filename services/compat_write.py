@@ -320,7 +320,9 @@ class BillingWriter:
         return iid
 
     def _line_fields(self, vals):
-        return dict(vehicle_id=vehicle_id(vals.get("VehicleNumber")), fixed_amt=_num(vals.get("FixedAmount")),
+        _vno = _s(vals.get("VehicleNumber")); _vid = vehicle_id(_vno)
+        return dict(vehicle_id=_vid, vehicle_label=(None if _vid else _vno),
+                    fixed_amt=_num(vals.get("FixedAmount")),
                     variable_amt=_num(vals.get("VariableAmount")), traffic_challan=_num(vals.get("TrafficChallan")),
                     tolls=_num(vals.get("Tollgates")), sgst=_num(vals.get("SGST")), cgst=_num(vals.get("CGST")),
                     tds=_num(vals.get("TDS")), total=_num(vals.get("TotalAmount")), description=_s(vals.get("Description")))
