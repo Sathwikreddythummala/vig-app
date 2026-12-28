@@ -350,12 +350,8 @@ function prefillExpenseFromScan(d, file) {
     if (d.amount !== '' && d.amount != null) { document.getElementById('expAmount').value = d.amount; hl('expAmount'); }
     if (d.payment_mode) { document.getElementById('expPaymentMode').value = d.payment_mode; hl('expPaymentMode'); }
 
-    // Attach the scanned image as the receipt so Save keeps it (no need to re-pick)
-    try {
-        var dt = new DataTransfer();
-        dt.items.add(file);
-        document.getElementById('expFile').files = dt.files;
-    } catch (e) { /* older browsers: admin can attach manually */ }
+    // Note: the scanned image is intentionally NOT placed into the file input —
+    // the admin can attach a bill/receipt manually if they want one saved.
 
     document.getElementById('expScanBannerText').innerHTML =
         'Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.' +
