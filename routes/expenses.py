@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, File, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from services.sheets_service import (
     get_all_records, find_row_by_id, append_row, update_row, delete_row,
@@ -70,6 +70,165 @@ async def get_categories(request: Request):
     if user and user.get("role") == "driver":
         return {"categories": {"Driver Expense": CATEGORIES["Driver Expense"]}}
     return {"categories": CATEGORIES}
+
+
+def _best_category(cat, sub):
+    """Validate an AI-suggested category/subcategory against the real CATEGORIES map.
+    Returns (category, subcategory) with anything unrecognised dropped to ''."""
+    cat = str(cat or "").strip()
+    sub = str(sub or "").strip()
+    # case-insensitive match of the category against the known keys
+    real_cat = next((k for k in CATEGORIES if k.lower() == cat.lower()), "")
+    if not real_cat:
+        return "", ""
+    subs = CATEGORIES.get(real_cat, [])
+    real_sub = next((s for s in subs if s.lower() == sub.lower()), "")
+    return real_cat, real_sub
+
+
+def _scan_prompt() -> str:
+    """The vision prompt for reading + classifying a payment receipt. Kept as a
+    function so tests exercise the exact same prompt the endpoint uses."""
+    cat_lines = []
+    for c, subs in CATEGORIES.items():
+        cat_lines.append(f'  - "{c}"' + (f' (sub-categories: {", ".join(subs)})' if subs else ""))
+    cat_help = "\n".join(cat_lines)
+    return (
+        "You are reading a screenshot/photo of an Indian digital payment receipt "
+        "(PhonePe, Google Pay, Paytm, a UPI app, or a shop bill) for a truck/fleet business. "
+        "Extract the payment and CLASSIFY it into one of the business's expense categories. "
+        "Return ONLY a JSON object, no prose, no code fences:\n"
+        '{"date": "YYYY-MM-DD or null", "amount": number or null, '
+        '"payee": "who was paid / merchant name, or null", '
+        '"note": "any message/note on the payment, or null", '
+        '"payment_mode": "UPI|Cash|Bank Transfer|Card|Cheque or null", '
+        '"category": "one of the category names below, or null", '
+        '"subcategory": "a sub-category of that category, or null", '
+        '"vehicle_number": "a vehicle registration number if mentioned, else null", '
+        '"expense_for": "Vehicle Expense|Company Expense or null"}\n\n'
+        "Categories to choose from (pick the single best fit from the payee name and note):\n"
+        f"{cat_help}\n\n"
+        "Rules: Indian dates are DD/MM/YY(YY) or '15 Dec 2026'; convert to YYYY-MM-DD "
+        "(two-digit year YY means 20YY). amount is the rupee amount paid (plain number, "
+        "no commas or symbols). A PhonePe/GPay/Paytm/UPI receipt means payment_mode='UPI'. "
+        "category/subcategory: choose only from the list above using the payee and note as "
+        "clues (e.g. a petrol bunk -> Fuel/Diesel; a tyre shop -> Tyres; a person's name with "
+        "'salary'/'advance' -> Driver Expense; toll/FASTag -> Fastag; RTO/tax -> Permit or "
+        "Quarterly Tax/Green Tax; a workshop/mechanic -> Maintenance). If unsure, use null — "
+        "do NOT guess a category that isn't supported by what's on the receipt. "
+        "expense_for: 'Vehicle Expense' when it clearly relates to a specific vehicle, else "
+        "'Company Expense' for office/general spends. Use null for anything not clearly readable."
+    )
+
+
+def _build_scan_result(data: dict) -> dict:
+    """Turn the model's parsed JSON into the fields the expense form expects:
+    validate the category, match the vehicle, tidy the description, default the mode."""
+    import re
+    def _num(x):
+        if x is None:
+            return ""
+        s = re.sub(r"[^0-9.\-]", "", str(x))  # strip ₹, Rs, commas, spaces
+        try:
+            return round(float(s), 2) if s not in ("", "-", ".") else ""
+        except Exception:
+            return ""
+    from routes.fuel import _match_vehicle_number
+    scanned_vehicle = (data.get("vehicle_number") or "")
+    matched = _match_vehicle_number(scanned_vehicle)
+    category, subcategory = _best_category(data.get("category"), data.get("subcategory"))
+    payee = (data.get("payee") or "").strip()
+    note = (data.get("note") or "").strip()
+    desc_bits = [b for b in [payee, note] if b and b.lower() != "null"]
+    description = " — ".join(desc_bits)
+    mode = (data.get("payment_mode") or "").strip()
+    if mode not in ("UPI", "Cash", "Bank Transfer", "Card", "Cheque"):
+        mode = "UPI"
+    exp_for = (data.get("expense_for") or "").strip()
+    if exp_for not in ("Vehicle Expense", "Company Expense"):
+        exp_for = "Vehicle Expense" if matched else ""
+    return {
+        "date": data.get("date") or "",
+        "amount": _num(data.get("amount")),
+        "payee": payee,
+        "description": description,
+        "payment_mode": mode,
+        "category": category,
+        "subcategory": subcategory,
+        "vehicle_scanned": scanned_vehicle,
+        "vehicle_number": matched,        # '' if no confident match
+        "expense_for": exp_for,
+    }
+
+
+@router.post("/api/scan")
+async def scan_expense_receipt(request: Request, file: UploadFile = File(...)):
+    """Read a payment receipt photo (PhonePe / GPay / Paytm / UPI / bill) with AI
+    vision and return extracted + analysed fields to pre-fill the expense form.
+    Does NOT create any entry — the admin reviews and saves."""
+    user = get_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, 401)
+    from config import settings
+    if not settings.ANTHROPIC_API_KEY:
+        return JSONResponse({"error": "Receipt scanning isn't configured yet. Add ANTHROPIC_API_KEY to the server environment."}, 400)
+    content = await file.read()
+    if not content:
+        return JSONResponse({"error": "Empty file"}, 400)
+    mime = (file.content_type or "image/jpeg").lower()
+    if "pdf" in mime:
+        return JSONResponse({"error": "Please upload a screenshot/photo of the receipt (JPG/PNG), not a PDF."}, 400)
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    import base64, json as _json, httpx, re
+    b64 = base64.standard_b64encode(content).decode()
+    prompt = _scan_prompt()
+    body = {
+        "model": settings.OCR_MODEL,
+        "max_tokens": 600,
+        "output_config": {"effort": "low"},
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
+                {"type": "text", "text": prompt},
+            ],
+        }],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            resp = await hc.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json=body,
+            )
+    except Exception as e:
+        return JSONResponse({"error": f"Could not reach the OCR service: {e}"}, 502)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = resp.json().get("error", {}).get("message", "")
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"error": f"OCR failed ({resp.status_code}): {detail}"}, 502)
+    try:
+        blocks = resp.json().get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    except Exception:
+        return JSONResponse({"error": "Unexpected OCR response format"}, 502)
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return JSONResponse({"error": "Couldn't read the receipt — please enter the details manually.", "raw": text[:300]}, 422)
+    try:
+        data = _json.loads(m.group(0))
+    except Exception:
+        return JSONResponse({"error": "Couldn't parse the scanned details — please enter manually.", "raw": text[:300]}, 422)
+    return {"success": True, "data": _build_scan_result(data)}
 
 
 @router.get("/api/list")

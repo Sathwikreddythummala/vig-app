@@ -2,6 +2,9 @@
 {% block title %}Expenses - Vigneshwara Enterprises{% endblock %}
 {% block page_title %}Expense Management{% endblock %}
 {% block content %}
+<style>
+.scan-filled { border-color:#4CAF50 !important; box-shadow:0 0 0 2px rgba(76,175,80,0.25) !important; }
+</style>
 <div class="glass-card mb-3 animate-in">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div class="d-flex flex-wrap gap-2 align-items-center">
@@ -18,6 +21,8 @@
         <div class="d-flex gap-2">
             <button class="btn btn-outline-warning" onclick="exportExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
             <button class="btn btn-outline-warning" onclick="exportPDF()"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
+            <button class="btn btn-outline-success viewer-hide" id="expScanBtn" onclick="document.getElementById('expScanFile').click()"><i class="bi bi-camera"></i> Scan Receipt</button>
+            <input type="file" id="expScanFile" accept="image/*" capture="environment" style="display:none" onchange="onExpScanFile(this)">
             <button class="btn btn-warning viewer-hide" data-bs-toggle="modal" data-bs-target="#expenseModal" onclick="resetExpenseForm()"><i class="bi bi-plus-lg"></i> Add Expense</button>
         </div>
     </div>
@@ -42,6 +47,9 @@
             <div class="modal-body">
                 <form id="expenseForm">
                     <input type="hidden" id="expenseId">
+                    <div id="expScanBanner" class="alert alert-success py-2 mb-3 d-none">
+                        <i class="bi bi-stars"></i> <span id="expScanBannerText">Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.</span>
+                    </div>
                     <div class="row g-3">
                         <div class="col-md-4">
                             <label class="form-label">Date *</label>
@@ -266,6 +274,94 @@ function resetExpenseForm() {
     document.getElementById('expenseModalTitle').textContent = 'Add Expense';
     document.getElementById('expDate').value = todayLocal();
     toggleVehicleFields();
+    clearExpScanUI();
+}
+
+// ---- Scan Receipt (AI Vision OCR + auto-classify) ----
+function clearExpScanUI() {
+    var b = document.getElementById('expScanBanner');
+    if (b) b.classList.add('d-none');
+    ['expDate','expFor','expVehicle','expCategory','expSubCategory','expDescription','expAmount','expPaymentMode'].forEach(function(id){
+        var el = document.getElementById(id); if (!el) return;
+        el.classList.remove('scan-filled');
+        if (el._ss && el._ss.input) el._ss.input.classList.remove('scan-filled');
+    });
+}
+
+async function onExpScanFile(input) {
+    var f = input.files && input.files[0];
+    input.value = '';  // allow re-selecting the same file later
+    if (!f) return;
+    var btn = document.getElementById('expScanBtn');
+    var orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading receipt…';
+    try {
+        var fd = new FormData();
+        fd.append('file', f);
+        var res = await fetch('/expenses/api/scan', { method: 'POST', body: fd });
+        var json = await res.json();
+        if (!res.ok || !json.success) {
+            showToast((json && json.error) || 'Could not read the receipt', 'danger');
+            return;
+        }
+        prefillExpenseFromScan(json.data, f);
+    } catch (e) {
+        showToast('Scan failed: ' + e, 'danger');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+    }
+}
+
+function prefillExpenseFromScan(d, file) {
+    resetExpenseForm();              // start clean (also clears banner/highlights)
+    var hl = function(id){ var el=document.getElementById(id); if(!el) return; el.classList.add('scan-filled'); if(el._ss && el._ss.input) el._ss.input.classList.add('scan-filled'); };
+
+    if (d.date) { document.getElementById('expDate').value = d.date; hl('expDate'); }
+
+    // Expense For first — it toggles the vehicle/driver fields
+    if (d.expense_for) { document.getElementById('expFor').value = d.expense_for; hl('expFor'); }
+    toggleVehicleFields();
+
+    // Vehicle (searchable) -> driver
+    var note = '';
+    var ev = document.getElementById('expVehicle');
+    if (d.vehicle_number) {
+        ev.value = d.vehicle_number; autoSelectDriver(); hl('expVehicle');
+    } else if (d.vehicle_scanned) {
+        note = ' Receipt showed vehicle "' + d.vehicle_scanned + '" — couldn\'t match it, please pick the vehicle.';
+    }
+    if (ev._ss && ev._ss.refresh) { try { ev._ss.refresh(); } catch(e){} }
+
+    // Category -> sub-category (sub options depend on the category)
+    if (d.category) {
+        document.getElementById('expCategory').value = d.category;
+        loadSubCategories();
+        if (d.subcategory) { document.getElementById('expSubCategory').value = d.subcategory; }
+        toggleForMonth();
+        hl('expCategory');
+        if (d.subcategory) hl('expSubCategory');
+    } else {
+        note += ' Couldn\'t auto-detect a category — please choose one.';
+    }
+
+    if (d.description) { document.getElementById('expDescription').value = d.description; hl('expDescription'); }
+    if (d.amount !== '' && d.amount != null) { document.getElementById('expAmount').value = d.amount; hl('expAmount'); }
+    if (d.payment_mode) { document.getElementById('expPaymentMode').value = d.payment_mode; hl('expPaymentMode'); }
+
+    // Attach the scanned image as the receipt so Save keeps it (no need to re-pick)
+    try {
+        var dt = new DataTransfer();
+        dt.items.add(file);
+        document.getElementById('expFile').files = dt.files;
+    } catch (e) { /* older browsers: admin can attach manually */ }
+
+    document.getElementById('expScanBannerText').innerHTML =
+        'Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.' +
+        (note ? '<br><span class="text-danger">' + note + '</span>' : '');
+    document.getElementById('expScanBanner').classList.remove('d-none');
+    bootstrap.Modal.getOrCreateInstance(expModalEl).show();
 }
 
 function editExpense(eid) {
