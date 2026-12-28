@@ -142,6 +142,20 @@ for r in old("OutsideVehicles"):
 bulk("parties", ["party_id","kind","name","contact_person","mobile","email","address","gst_no","payment_terms","status"], prows)
 def vendor_ref(name):
     name = nz(name); return party_vendor.get(name.strip()) if name else None
+def ensure_vendor(name):
+    # Old Billing stored VendorName as free text, so invoices can name a client that
+    # was never added to the Vendors master. Resolve by exact name; if absent, create
+    # a vendor party on the fly so no invoice loses its vendor name.
+    name = nz(name)
+    if not name: return None
+    key = name.strip()
+    if key in party_vendor: return party_vendor[key]
+    pid = nid()
+    con.run("INSERT INTO parties (party_id,kind,name,status) VALUES (:a,:b,:c,:d)",
+            a=pid, b="vendor", c=key, d="active")
+    party_vendor[key] = pid
+    notes.append(f"Created vendor party from invoice VendorName not in Vendors master: {key!r}.")
+    return pid
 
 # ---------- drivers ----------
 driver_by_name, driver_by_oldid, drows = {}, {}, []
@@ -278,7 +292,7 @@ for invno, rows in by_inv.items():
        or len({(x.get("WorkingMonth") or "") for x in rows})>1:
         notes.append(f"Invoice {invno}: lines disagreed on date/month; header took earliest/first. Review.")
     head = rows[0]; iid = nid(); invoice_by_no[invno] = iid
-    invrows.append((iid,invno,vendor_ref(head.get("VendorName")),nz(head.get("BillType")),
+    invrows.append((iid,invno,ensure_vendor(head.get("VendorName")),nz(head.get("BillType")),
                     dts[0] if dts else to_date(head.get("InvoiceDate")),to_month(head.get("WorkingMonth")),
                     to_month(head.get("PaymentMonth")),nz(head.get("InvoiceDescription")) or nz(head.get("Description"))))
     for b in rows:
