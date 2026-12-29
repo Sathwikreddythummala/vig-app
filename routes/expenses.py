@@ -454,13 +454,21 @@ async def add_expense(request: Request):
                 return round(float(x or 0), 2)
             except (ValueError, TypeError):
                 return 0.0
+        def _utr(x):
+            return "".join(str(x or "").split())   # strip all whitespace; '' when none
+        new_utr = _utr(data.get("UTR"))
         for e in get_all_records("Expenses"):
-            if (_n(e.get("ExpenseDate")) == _n(data.get("ExpenseDate"))
-                    and _n(e.get("ExpenseFor")) == _n(data.get("ExpenseFor", "Vehicle Expense"))
-                    and _n(e.get("VehicleNumber")) == _n(data.get("VehicleNumber"))
-                    and _amt(e.get("Amount")) == _amt(data.get("Amount"))):
+            same_core = (_n(e.get("ExpenseDate")) == _n(data.get("ExpenseDate"))
+                         and _n(e.get("ExpenseFor")) == _n(data.get("ExpenseFor", "Vehicle Expense"))
+                         and _n(e.get("VehicleNumber")) == _n(data.get("VehicleNumber"))
+                         and _amt(e.get("Amount")) == _amt(data.get("Amount")))
+            # Bonus: a matching UTR/transaction number — only when BOTH entries have one.
+            same_utr = bool(new_utr) and _utr(e.get("UTR")) == new_utr
+            if same_core or same_utr:
                 return {"duplicate": True,
-                        "message": "A matching expense already exists (same date, type, vehicle and amount).",
+                        "message": ("A matching expense already exists (same UTR / transaction number)."
+                                    if same_utr and not same_core
+                                    else "A matching expense already exists (same date, type, vehicle and amount)."),
                         "existing": {
                             "ExpenseDate": e.get("ExpenseDate", ""),
                             "ExpenseFor": e.get("ExpenseFor", ""),
@@ -469,6 +477,7 @@ async def add_expense(request: Request):
                             "Category": e.get("Category", ""),
                             "SubCategory": e.get("SubCategory", ""),
                             "Amount": e.get("Amount", ""),
+                            "UTR": e.get("UTR", ""),
                             "Description": e.get("Description", ""),
                             "PaidBy": e.get("PaidBy", ""),
                             "PaymentMode": e.get("PaymentMode", ""),

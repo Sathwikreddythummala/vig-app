@@ -510,6 +510,7 @@ async function saveExpense() {
                 '\nDriver: ' + (ex.DriverName || '-') +
                 '\nCategory: ' + (cat || '-') +
                 '\nAmount: ₹' + (ex.Amount || '-') +
+                (ex.UTR ? '\nUTR: ' + ex.UTR : '') +
                 '\nDescription: ' + (ex.Description || '-') +
                 '\nPaid By: ' + (ex.PaidBy || '-') + '  |  Mode: ' + (ex.PaymentMode || '-') +
                 '\n\nPress OK to add this anyway, or Cancel to discard and close the form.';
