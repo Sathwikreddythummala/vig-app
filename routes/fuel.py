@@ -532,17 +532,20 @@ async def add_fuel(request: Request):
     if not user:
         return JSONResponse({"error": "Unauthorized"}, 401)
     data = await request.json()
-    from utils.duplicate_check import is_duplicate
-    if is_duplicate("FuelEntries", {
+    # Catch the same fuel bill entered twice (e.g. once by the driver, once by the
+    # admin) — match on the bill's own invariants only (vehicle + date + fuel type +
+    # amount), NOT DriverName/Kilometre, which differ between the two entries.
+    from utils.duplicate_check import find_duplicate
+    dup = find_duplicate("FuelEntries", {
         "EntryDate": data.get("EntryDate", ""),
         "VehicleNumber": data.get("VehicleNumber", ""),
-        "DriverName": data.get("DriverName", ""),
         "FuelType": data.get("FuelType", "Diesel"),
-        "Litres": data.get("Litres", ""),
         "Amount": data.get("Amount", 0),
-        "Kilometre": data.get("Kilometre", ""),
-    }):
-        return JSONResponse({"error": "Duplicate entry already exists"}, 400)
+    })
+    if dup:
+        return JSONResponse({"error": "Duplicate: a %s fuel entry for %s on %s for ₹%s already exists%s." % (
+            data.get("FuelType", "Diesel"), data.get("VehicleNumber", ""), data.get("EntryDate", ""),
+            data.get("Amount", 0), (" (added by " + str(dup.get("DriverName")) + ")") if dup.get("DriverName") else "")}, 400)
     fid = gen_id("FUEL")
     from services.sheets_service import build_row
     status = (data.get("PaymentStatus") or "Paid").strip() or "Paid"

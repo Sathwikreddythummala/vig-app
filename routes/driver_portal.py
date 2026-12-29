@@ -645,17 +645,16 @@ async def add_diesel(request: Request):
     station = str(data.get("FuelStation", "")).strip()
     if status == "Unpaid" and not station:
         return JSONResponse({"error": "Enter the fuel station for credit (unpaid) diesel"}, 400)
+    # Catch the same bill entered twice (by the driver and/or the admin) — match on
+    # the bill's own invariants only (vehicle + date + fuel type + amount).
     from utils.duplicate_check import is_duplicate
     if is_duplicate("FuelEntries", {
         "EntryDate": data.get("Date", datetime.now(_IST).strftime("%Y-%m-%d")),
         "VehicleNumber": vehicle,
-        "DriverName": driver_name,
         "FuelType": data.get("FuelType", "Diesel"),
-        "Litres": data.get("Litres", ""),
         "Amount": data.get("Amount", 0),
-        "Kilometre": data.get("Kilometre", ""),
     }):
-        return JSONResponse({"error": "Duplicate entry already exists"}, 400)
+        return JSONResponse({"error": "This fuel entry is already added — duplicate not saved."}, 400)
     fid = gen_id("FUEL")
     vals = {
         "FuelID": fid,
