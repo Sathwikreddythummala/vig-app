@@ -160,6 +160,11 @@ body::after {
 .main-content {
     margin-left: var(--sidebar-width);
     flex: 1;
+    /* flex items default to min-width:auto, which refuses to shrink below the
+       content's intrinsic width — on phones that forces the whole page wider
+       than the screen (desktop-like zoom-out). min-width:0 lets it shrink. */
+    min-width: 0;
+    max-width: 100%;
     transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     min-height: 100vh;
 }
@@ -180,7 +185,7 @@ body::after {
     z-index: 999;
 }
 .sidebar-toggle { color: var(--text-dark); text-decoration: none; }
-.navbar-title { font-size: 1.1rem; font-weight: 600; margin-left: 12px; flex: 1; }
+.navbar-title { font-size: 1.1rem; font-weight: 600; margin-left: 12px; flex: 1; min-width: 0; }
 .navbar-right { display: flex; align-items: center; gap: 16px; }
 .alert-bell { cursor: pointer; position: relative; padding: 8px; border-radius: 50%; transition: all 0.3s; }
 .alert-bell:hover { background: rgba(255, 213, 79, 0.3); }
@@ -452,10 +457,15 @@ body::after {
     .glass-card { padding: 14px; border-radius: 14px; }
     .glass-card:hover { transform: none; }
     .navbar-title { font-size: 1rem; }
-    /* Filter/action bars: controls go full-width and stack cleanly */
+    /* Filter/action bars: every flex group wraps and controls go full-width,
+       so a toolbar never forces the page wider than the phone screen */
+    .glass-card .d-flex { flex-wrap: wrap; }
     .glass-card .form-select.glass-input,
     .glass-card input.glass-input,
-    .glass-card .ms-filter { width: 100% !important; }
+    .glass-card .ms-filter,
+    .glass-card .ms-filter-btn { width: 100% !important; min-width: 0; }
+    /* nested filter sub-groups (e.g. month-range pickers) take a full row */
+    .glass-card .d-flex.flex-wrap > .d-flex { width: 100%; }
     .glass-card .d-flex.flex-wrap > .btn,
     .glass-card .d-flex.gap-2 > .btn { flex: 1 1 auto; }
     /* Tables never widen the page — they scroll inside their card */
