@@ -40,7 +40,7 @@ SHEET_HEADERS = {
     "Expenses": [
         "ExpenseID", "ExpenseDate", "ForMonth", "ExpenseFor", "VehicleNumber", "DriverName",
         "Category", "SubCategory", "Description", "Amount",
-        "PaymentMode", "PaidBy", "CreatedDate", "UpdatedDate",
+        "PaymentMode", "PaidBy", "UTR", "PaymentTime", "CreatedDate", "UpdatedDate",
     ],
     "Documents": [
         "DocumentID", "EntityType", "EntityID", "DocumentType",

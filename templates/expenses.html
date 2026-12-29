@@ -34,8 +34,8 @@
     </div>
     <div class="table-responsive">
         <table class="table table-hover glass-table" data-server-sort="loadExpenses">
-            <thead><tr><th data-sort-key="ExpenseDate">Date</th><th data-sort-key="ExpenseFor">For</th><th data-sort-key="VehicleNumber">Vehicle</th><th data-sort-key="DriverName">Driver</th><th data-sort-key="Category">Category</th><th data-sort-key="SubCategory">SubCategory</th><th data-sort-key="Description">Description</th><th data-sort-key="Amount">Amount</th><th data-sort-key="PaymentMode">Mode</th><th data-sort-key="PaidBy">Paid By</th><th data-sort-key="ForMonth">For Month</th><th>Actions</th></tr></thead>
-            <tbody id="expenseTable"><tr><td colspan="12" class="text-center"><div class="spinner-border spinner-border-sm text-warning"></div></td></tr></tbody>
+            <thead><tr><th data-sort-key="ExpenseDate">Date</th><th data-sort-key="ExpenseFor">For</th><th data-sort-key="VehicleNumber">Vehicle</th><th data-sort-key="DriverName">Driver</th><th data-sort-key="Category">Category</th><th data-sort-key="SubCategory">SubCategory</th><th data-sort-key="Description">Description</th><th data-sort-key="Amount">Amount</th><th data-sort-key="PaymentMode">Mode</th><th data-sort-key="PaidBy">Paid By</th><th data-sort-key="ForMonth">For Month</th><th data-sort-key="UTR">UTR</th><th>Actions</th></tr></thead>
+            <tbody id="expenseTable"><tr><td colspan="13" class="text-center"><div class="spinner-border spinner-border-sm text-warning"></div></td></tr></tbody>
         </table>
     </div>
     <nav id="pagination" class="d-flex justify-content-center mt-3"></nav>
@@ -101,6 +101,14 @@
                             <label class="form-label">Paid By</label>
                             <select class="form-select glass-input" id="expPaidBy"><option>TSR</option><option>MSR</option><option>Company</option></select>
                         </div>
+                        <div class="col-md-4">
+                            <label class="form-label">UTR / Txn No.</label>
+                            <input type="text" class="form-control glass-input" id="expUTR" placeholder="UPI / bank reference">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Payment Time</label>
+                            <input type="time" class="form-control glass-input" id="expPaymentTime">
+                        </div>
                         <div class="col-md-12">
                             <label class="form-label">Bill / Receipt Document</label>
                             <input type="file" class="form-control glass-input" id="expFile" accept="image/*,.pdf">
@@ -125,6 +133,14 @@ let drivers = [];
 let currentPage = 1;
 const REVIEW_TAG = '[REVIEW \u2013 split] ';   // marks auto-split multi-vehicle entries
 window._expSplit = null;                       // pending multi-vehicle split from a scan
+function _t12(t) {                              // "15:45" -> "3:45 PM" for display
+    if (!t) return '';
+    var p = String(t).split(':');
+    if (p.length < 2) return t;
+    var h = parseInt(p[0], 10); if (isNaN(h)) return t;
+    var ap = h >= 12 ? 'PM' : 'AM', h12 = h % 12 || 12;
+    return h12 + ':' + p[1] + ' ' + ap;
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
     const today = todayLocal();
@@ -240,16 +256,17 @@ async function loadExpenses(page) {
     const tbody = document.getElementById('expenseTable');
     if (data.expenses && data.expenses.length) {
         tbody.innerHTML = data.expenses.map(e => `<tr>
-            <td>${e.ExpenseDate}</td><td>${e.ExpenseFor||'-'}</td><td>${e.VehicleNumber||'-'}</td><td>${e.DriverName||'-'}</td>
+            <td>${e.ExpenseDate}${e.PaymentTime?' <span class="text-muted small">'+_t12(e.PaymentTime)+'</span>':''}</td><td>${e.ExpenseFor||'-'}</td><td>${e.VehicleNumber||'-'}</td><td>${e.DriverName||'-'}</td>
             <td><span class="badge bg-warning text-dark">${e.Category}</span></td><td>${e.SubCategory||'-'}</td>
             <td>${e.Description||'-'}</td><td class="fw-bold">₹${Number(e.Amount).toLocaleString('en-IN')}</td>
             <td>${e.PaymentMode||'-'}</td><td>${e.PaidBy||'-'}</td><td>${e.ForMonth||'-'}</td>
+            <td>${e.UTR?'<span class="small">'+e.UTR+'</span>':'-'}</td>
             <td>
                 <button class="btn btn-sm btn-outline-warning" onclick="editExpense('${e.ExpenseID}')"><i class="bi bi-pencil"></i></button>
                 <button class="btn btn-sm btn-outline-danger" onclick="deleteExpense('${e.ExpenseID}')"><i class="bi bi-trash"></i></button>
             </td></tr>`).join('');
     } else {
-        tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted">No expenses found</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="13" class="text-center text-muted">No expenses found</td></tr>';
     }
     renderPagination(data.total_pages || 1, currentPage);
 }
@@ -354,6 +371,8 @@ function prefillExpenseFromScan(d, file) {
     if (d.description) { document.getElementById('expDescription').value = d.description; hl('expDescription'); }
     if (d.amount !== '' && d.amount != null) { document.getElementById('expAmount').value = d.amount; hl('expAmount'); }
     if (d.payment_mode) { document.getElementById('expPaymentMode').value = d.payment_mode; hl('expPaymentMode'); }
+    if (d.utr) { document.getElementById('expUTR').value = d.utr; hl('expUTR'); }
+    if (d.payment_time) { document.getElementById('expPaymentTime').value = d.payment_time; hl('expPaymentTime'); }
 
     // Combined payment across 2+ vehicles -> split equally, tag for review
     var splitNote = '';
@@ -408,6 +427,8 @@ function editExpense(eid) {
         document.getElementById('expAmount').value = e.Amount || '';
         document.getElementById('expPaymentMode').value = e.PaymentMode || 'Cash';
         document.getElementById('expPaidBy').value = e.PaidBy || '';
+        document.getElementById('expUTR').value = e.UTR || '';
+        document.getElementById('expPaymentTime').value = e.PaymentTime || '';
         bootstrap.Modal.getOrCreateInstance(expModalEl).show();
     });
 }
@@ -431,6 +452,8 @@ async function saveExpense() {
         Amount: parseFloat(document.getElementById('expAmount').value) || 0,
         PaymentMode: document.getElementById('expPaymentMode').value,
         PaidBy: document.getElementById('expPaidBy').value,
+        UTR: document.getElementById('expUTR').value.trim(),
+        PaymentTime: document.getElementById('expPaymentTime').value,
     };
     if (!payload.ExpenseDate || !payload.Category || !payload.Amount) {
         showToast('Please fill required fields', 'danger'); return;

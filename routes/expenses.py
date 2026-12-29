@@ -101,6 +101,8 @@ def _scan_prompt() -> str:
         '{"date": "YYYY-MM-DD or null", "amount": number or null, '
         '"payee": "who was paid / merchant name, or null", '
         '"note": "any message/note on the payment, or null", '
+        '"utr": "the UPI transaction ID / UTR / reference number if shown (usually a 12-digit number labelled UTR, Transaction ID, UPI Ref No, Reference ID or Txn ID), or null", '
+        '"payment_time": "the time the payment was made, as 24-hour HH:MM (convert 3:45 PM -> 15:45), or null", '
         '"payment_mode": "UPI|Cash|Bank Transfer|Card|Cheque or null", '
         '"category": "one of the category names below, or null", '
         '"subcategory": "a sub-category of that category, or null", '
@@ -111,6 +113,9 @@ def _scan_prompt() -> str:
         "Rules: Indian dates are DD/MM/YY(YY) or '15 Dec 2026'; convert to YYYY-MM-DD "
         "(two-digit year YY means 20YY). amount is the rupee amount paid (plain number, "
         "no commas or symbols). A PhonePe/GPay/Paytm/UPI receipt means payment_mode='UPI'. "
+        "utr: read the long transaction/UTR/reference number exactly as printed (digits only, "
+        "no spaces); null if not visible. payment_time: the clock time of the payment shown on "
+        "the receipt, converted to 24-hour HH:MM; null if not shown. "
         "category/subcategory: choose only from the list above using the payee and note as "
         "clues (e.g. a petrol bunk -> Fuel/Diesel; a tyre shop -> Tyres; a person's name with "
         "'salary'/'advance' -> Driver Expense; toll/FASTag -> Fastag; RTO/tax -> Permit or "
@@ -137,6 +142,24 @@ def _build_scan_result(data: dict) -> dict:
             return round(float(s), 2) if s not in ("", "-", ".") else ""
         except Exception:
             return ""
+    def _norm_time(x):
+        if not x:
+            return ""
+        s = str(x).strip()
+        if s.lower() == "null":
+            return ""
+        m = re.search(r"(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?", s, re.I)
+        if not m:
+            return ""
+        h, mnt = int(m.group(1)), m.group(2)
+        ap = (m.group(3) or "").lower().replace(".", "")
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        if h > 23 or int(mnt) > 59:
+            return ""
+        return f"{h:02d}:{mnt}"
     from routes.fuel import _match_vehicle_number
     # gather vehicle hints: new array form, or fall back to the old single-string key
     hints = data.get("vehicle_numbers")
@@ -167,11 +190,17 @@ def _build_scan_result(data: dict) -> dict:
     exp_for = (data.get("expense_for") or "").strip()
     if exp_for not in ("Vehicle Expense", "Company Expense"):
         exp_for = "Vehicle Expense" if matched else ""
+    utr = re.sub(r"\s+", "", str(data.get("utr") or "").strip())
+    if utr.lower() == "null":
+        utr = ""
+    payment_time = _norm_time(data.get("payment_time"))
     return {
         "date": data.get("date") or "",
         "amount": total,                            # total paid
         "payee": payee,
         "description": description,
+        "utr": utr,                                 # transaction / UTR number
+        "payment_time": payment_time,               # 24h HH:MM, '' if not on receipt
         "payment_mode": mode,
         "category": category,
         "subcategory": subcategory,

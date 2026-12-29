@@ -225,6 +225,7 @@ WRITERS["Expenses"] = TxnSlice("expense", "ExpenseID", [
     ("ExpenseDate", "date", _date), ("ForMonth", "for_month", _month), ("ExpenseFor", "expense_for", _s),
     ("Category", "category", _s), ("SubCategory", "sub_category", _s), ("Description", "description", _s),
     ("Amount", "amount", _num), ("PaymentMode", "payment_mode", _s), ("PaidBy", "paid_by", _s),
+    ("UTR", "utr", _s), ("PaymentTime", "paid_time", _s),
 ], direction=lambda v: "out")
 WRITERS["Expenses"].derived = lambda v: {"vehicle_id": vehicle_id(v.get("VehicleNumber")), "driver_id": driver_id(v.get("DriverName"))}
 
