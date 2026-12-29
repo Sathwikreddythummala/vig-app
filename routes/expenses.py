@@ -104,7 +104,7 @@ def _scan_prompt() -> str:
         '"payment_mode": "UPI|Cash|Bank Transfer|Card|Cheque or null", '
         '"category": "one of the category names below, or null", '
         '"subcategory": "a sub-category of that category, or null", '
-        '"vehicle_number": "a vehicle registration number if mentioned, else null", '
+        '"vehicle_numbers": ["each vehicle the payment is for — a full registration number OR just the last-4-digits written in the note; usually one, sometimes two; [] if none"], '
         '"expense_for": "Vehicle Expense|Company Expense or null"}\n\n'
         "Categories to choose from (pick the single best fit from the payee name and note):\n"
         f"{cat_help}\n\n"
@@ -116,6 +116,10 @@ def _scan_prompt() -> str:
         "'salary'/'advance' -> Driver Expense; toll/FASTag -> Fastag; RTO/tax -> Permit or "
         "Quarterly Tax/Green Tax; a workshop/mechanic -> Maintenance). If unsure, use null — "
         "do NOT guess a category that isn't supported by what's on the receipt. "
+        "vehicle_numbers: the payer usually types just the LAST 4 DIGITS of the vehicle number "
+        "in the payment message/note (e.g. '3393', 'veh 3393', 'diesel 3393'); capture each such "
+        "number exactly as written. If the note refers to TWO different vehicles (e.g. '3393 3547', "
+        "'3393/3547', 'split 3393 3547'), return BOTH — it's a combined payment to be split across them. "
         "expense_for: 'Vehicle Expense' when it clearly relates to a specific vehicle, else "
         "'Company Expense' for office/general spends. Use null for anything not clearly readable."
     )
@@ -134,8 +138,19 @@ def _build_scan_result(data: dict) -> dict:
         except Exception:
             return ""
     from routes.fuel import _match_vehicle_number
-    scanned_vehicle = (data.get("vehicle_number") or "")
-    matched = _match_vehicle_number(scanned_vehicle)
+    # gather vehicle hints: new array form, or fall back to the old single-string key
+    hints = data.get("vehicle_numbers")
+    if not isinstance(hints, list):
+        single = data.get("vehicle_number")
+        hints = [single] if single else []
+    hints = [str(h).strip() for h in hints if h and str(h).strip().lower() != "null"]
+    matched, unmatched, seen = [], [], set()
+    for h in hints:
+        mv = _match_vehicle_number(h)
+        if mv and mv not in seen:
+            matched.append(mv); seen.add(mv)
+        elif not mv:
+            unmatched.append(h)
     category, subcategory = _best_category(data.get("category"), data.get("subcategory"))
     payee = (data.get("payee") or "").strip()
     note = (data.get("note") or "").strip()
@@ -144,19 +159,28 @@ def _build_scan_result(data: dict) -> dict:
     mode = (data.get("payment_mode") or "").strip()
     if mode not in ("UPI", "Cash", "Bank Transfer", "Card", "Cheque"):
         mode = "UPI"
+    total = _num(data.get("amount"))
+    split = len(matched) >= 2                       # combined payment across 2+ vehicles
+    each_amount = ""
+    if split and total != "":
+        each_amount = round(float(total) / len(matched), 2)
     exp_for = (data.get("expense_for") or "").strip()
     if exp_for not in ("Vehicle Expense", "Company Expense"):
         exp_for = "Vehicle Expense" if matched else ""
     return {
         "date": data.get("date") or "",
-        "amount": _num(data.get("amount")),
+        "amount": total,                            # total paid
         "payee": payee,
         "description": description,
         "payment_mode": mode,
         "category": category,
         "subcategory": subcategory,
-        "vehicle_scanned": scanned_vehicle,
-        "vehicle_number": matched,        # '' if no confident match
+        "vehicle_scanned": hints[0] if hints else "",
+        "vehicle_number": matched[0] if matched else "",   # '' if no confident match
+        "vehicles": matched,                        # all matched real vehicles
+        "unmatched_vehicles": unmatched,            # hints we couldn't match
+        "split": split,
+        "each_amount": each_amount,                 # per-vehicle amount when split
         "expense_for": exp_for,
     }
 

@@ -123,6 +123,8 @@ let categories = {};
 let vehicles = [];
 let drivers = [];
 let currentPage = 1;
+const REVIEW_TAG = '[REVIEW \u2013 split] ';   // marks auto-split multi-vehicle entries
+window._expSplit = null;                       // pending multi-vehicle split from a scan
 
 document.addEventListener('DOMContentLoaded', async () => {
     const today = todayLocal();
@@ -275,6 +277,7 @@ function resetExpenseForm() {
     document.getElementById('expDate').value = todayLocal();
     toggleVehicleFields();
     clearExpScanUI();
+    window._expSplit = null;   // clear any pending multi-vehicle split
 }
 
 // ---- Scan Receipt (AI Vision OCR + auto-classify) ----
@@ -350,17 +353,37 @@ function prefillExpenseFromScan(d, file) {
     if (d.amount !== '' && d.amount != null) { document.getElementById('expAmount').value = d.amount; hl('expAmount'); }
     if (d.payment_mode) { document.getElementById('expPaymentMode').value = d.payment_mode; hl('expPaymentMode'); }
 
+    // Combined payment across 2+ vehicles -> split equally, tag for review
+    var splitNote = '';
+    if (d.split && d.vehicles && d.vehicles.length >= 2) {
+        window._expSplit = { vehicles: d.vehicles, each: d.each_amount };
+        if (d.each_amount !== '' && d.each_amount != null) {
+            document.getElementById('expAmount').value = d.each_amount; hl('expAmount');  // show per-vehicle amount
+        }
+        var desc = document.getElementById('expDescription');
+        if (desc.value.indexOf('[REVIEW') === -1) { desc.value = REVIEW_TAG + desc.value; }
+        hl('expDescription');
+        splitNote = ' Combined payment of ₹' + (d.amount != null ? d.amount : '?') + ' for ' +
+            d.vehicles.length + ' vehicles (' + d.vehicles.join(', ') + '). Saving creates ' +
+            d.vehicles.length + ' entries of ₹' + d.each_amount + ' each, tagged [REVIEW] — fix the split later.';
+    }
+    if (d.unmatched_vehicles && d.unmatched_vehicles.length) {
+        note += ' Couldn\'t match vehicle(s): ' + d.unmatched_vehicles.join(', ') + '.';
+    }
+
     // Note: the scanned image is intentionally NOT placed into the file input —
     // the admin can attach a bill/receipt manually if they want one saved.
 
     document.getElementById('expScanBannerText').innerHTML =
         'Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.' +
+        (splitNote ? '<br><span class="text-primary fw-semibold">' + splitNote + '</span>' : '') +
         (note ? '<br><span class="text-danger">' + note + '</span>' : '');
     document.getElementById('expScanBanner').classList.remove('d-none');
     bootstrap.Modal.getOrCreateInstance(expModalEl).show();
 }
 
 function editExpense(eid) {
+    window._expSplit = null;   // editing never auto-splits
     var allExp = document.getElementById('expenseTable');
     var e = null;
     // fetch the expense fresh
@@ -410,10 +433,41 @@ async function saveExpense() {
     if (!payload.ExpenseDate || !payload.Category || !payload.Amount) {
         showToast('Please fill required fields', 'danger'); return;
     }
+    var hdr = {'Content-Type':'application/json'};
+
+    // Combined payment across 2+ vehicles: create one entry per vehicle (amount each,
+    // as shown in the form), tagged [REVIEW] so the split can be corrected later.
+    if (window._expSplit && !id && window._expSplit.vehicles && window._expSplit.vehicles.length >= 2) {
+        var sp = window._expSplit;
+        var baseDesc = payload.Description || '';
+        if (baseDesc.indexOf('[REVIEW') === -1) baseDesc = REVIEW_TAG + baseDesc;
+        var made = 0, failed = 0;
+        for (var i = 0; i < sp.vehicles.length; i++) {
+            var veh = sp.vehicles[i];
+            var vrec = vehicles.find(function(v){ return v.VehicleNumber === veh; });
+            var drv = (vrec && vrec.DefaultDriver) || '';
+            var entry = Object.assign({}, payload, {
+                VehicleNumber: veh,
+                DriverName: drv,
+                Description: baseDesc,
+                _force: true,   // these are review entries; skip the duplicate prompt
+            });
+            try {
+                var rr = await fetch('/expenses/api/add', { method:'POST', headers: hdr, body: JSON.stringify(entry) });
+                var dd = await rr.json();
+                if (dd && dd.success) made++; else failed++;
+            } catch (e) { failed++; }
+        }
+        window._expSplit = null;
+        hideExpModal();
+        showToast(made + ' entries added (split, marked REVIEW)' + (failed ? (' — ' + failed + ' failed') : ''), failed ? 'warning' : 'success');
+        loadExpenses(1);
+        return;
+    }
+
     try {
         var url = id ? '/expenses/api/' + id : '/expenses/api/add';
         var method = id ? 'PUT' : 'POST';
-        var hdr = {'Content-Type':'application/json'};
         var res = await fetch(url, { method: method, headers: hdr, body: JSON.stringify(payload) });
         var data = await res.json();
         // Possible duplicate -> show the matching record and ask to continue or exit
