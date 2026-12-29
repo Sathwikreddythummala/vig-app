@@ -62,7 +62,8 @@
 </div>
 <div class="glass-card animate-in" style="animation-delay:0.8s">
     <div class="d-flex justify-content-between mb-2">
-        <div><span class="fw-bold">Total: <span id="totalAmount" class="text-warning">₹0</span></span> <span class="ms-3 text-muted">Litres: <span id="totalLitres" class="text-info fw-bold">0</span></span></div>
+        <div><span class="fw-bold">Total: <span id="totalAmount" class="text-warning">₹0</span></span> <span class="ms-3 text-muted">Litres: <span id="totalLitres" class="text-info fw-bold">0</span></span>
+            <span class="ms-3" id="mileageBox" title=""><i class="bi bi-speedometer2"></i> Mileage: <span id="mileageVal" class="text-success fw-bold">–</span></span></div>
         <span class="text-muted"><span id="totalRecords">0</span> entries</span>
     </div>
     <div class="table-responsive">
@@ -238,6 +239,22 @@ async function loadFuel(page) {
     document.getElementById('totalAmount').textContent = '₹'+Number(data.total_amount||0).toLocaleString('en-IN');
     document.getElementById('totalLitres').textContent = Number(data.total_litres||0).toLocaleString('en-IN');
     document.getElementById('totalRecords').textContent = data.total||0;
+    // Mileage (km/L) — tank to tank over the filtered set (one vehicle only)
+    var mBox = document.getElementById('mileageBox'), mVal = document.getElementById('mileageVal');
+    if (data.mileage != null) {
+        mVal.textContent = Number(data.mileage).toLocaleString('en-IN') + ' km/L';
+        var mi = data.mileage_info || {};
+        mBox.title = (mi.vehicle ? mi.vehicle + ' — ' : '') +
+            'Distance ' + Number(mi.distance||0).toLocaleString('en-IN') + ' km (' +
+            Number(mi.start_km||0).toLocaleString('en-IN') + ' → ' + Number(mi.end_km||0).toLocaleString('en-IN') + ') ÷ ' +
+            Number(mi.litres_used||0).toLocaleString('en-IN') + ' L (total litres minus the last fill of ' +
+            Number(mi.last_fill_litres||0).toLocaleString('en-IN') + ' L)';
+        mBox.classList.remove('text-muted');
+    } else {
+        mVal.textContent = '–';
+        mBox.title = data.mileage_reason || '';
+        mBox.classList.add('text-muted');
+    }
     var tbody = document.getElementById('fuelTable');
     if (data.entries && data.entries.length) {
         tbody.innerHTML = data.entries.map(function(e) {

@@ -267,6 +267,33 @@ async def list_fuel(
     total = len(records)
     total_amount = sum(float(r.get("Amount", 0) or 0) for r in records)
     total_litres = sum(float(r.get("Litres", 0) or 0) for r in records)
+    # Mileage (km/L), tank-to-tank, over the filtered set — only meaningful for ONE vehicle:
+    #   (ending KM - starting KM) / (total litres filled EXCLUDING the last fill).
+    def _f(x):
+        try:
+            return float(str(x).replace(",", "").strip())
+        except (ValueError, TypeError, AttributeError):
+            return None
+    km_entries = [(_f(r.get("Kilometre")), _f(r.get("Litres")) or 0.0)
+                  for r in records if (_f(r.get("Kilometre")) or 0) > 0]
+    vehicles_in = {str(r.get("VehicleNumber", "")).strip() for r in records if str(r.get("VehicleNumber", "")).strip()}
+    mileage = None
+    mileage_info = None
+    if len(km_entries) >= 2 and len(vehicles_in) == 1:
+        km_entries.sort(key=lambda t: t[0])             # by odometer
+        start_km, end_km = km_entries[0][0], km_entries[-1][0]
+        last_fill_litres = km_entries[-1][1]            # the fill at the ending odometer
+        distance = end_km - start_km
+        litres_used = total_litres - last_fill_litres   # exclude the last fill
+        if distance > 0 and litres_used > 0:
+            mileage = round(distance / litres_used, 2)
+            mileage_info = {
+                "start_km": start_km, "end_km": end_km, "distance": round(distance, 2),
+                "litres_used": round(litres_used, 2), "last_fill_litres": round(last_fill_litres, 2),
+                "vehicle": next(iter(vehicles_in)),
+            }
+    mileage_reason = "" if mileage is not None else (
+        "Pick one vehicle to see mileage" if len(vehicles_in) != 1 else "Need at least 2 KM readings")
     start = (page - 1) * per_page
     paginated = records[start:start + per_page]
     if is_admin:
@@ -279,6 +306,9 @@ async def list_fuel(
         "total_pages": (total + per_page - 1) // per_page if total else 1,
         "total_amount": total_amount,
         "total_litres": total_litres,
+        "mileage": mileage,
+        "mileage_info": mileage_info,
+        "mileage_reason": mileage_reason,
         "show_km_run": is_admin,
     }
 
