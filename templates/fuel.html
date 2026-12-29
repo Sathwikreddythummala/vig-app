@@ -39,8 +39,9 @@
         <div class="d-flex gap-2">
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelPDF()"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
-            <button class="btn btn-outline-success btn-sm viewer-hide" id="scanBtn" onclick="document.getElementById('scanFile').click()"><i class="bi bi-camera"></i> Scan Receipt</button>
-            <input type="file" id="scanFile" accept="image/*" capture="environment" style="display:none" onchange="onScanFile(this)">
+            <button class="btn btn-outline-success btn-sm viewer-hide" id="scanBtn" onclick="document.getElementById('scanFile').click()"><i class="bi bi-camera"></i> Scan Receipt + KM</button>
+            <input type="file" id="scanFile" accept="image/*" capture="environment" style="display:none" onchange="onBillPicked(this)">
+            <input type="file" id="scanOdoFile" accept="image/*" capture="environment" style="display:none" onchange="onOdoPicked(this)">
             <button class="btn btn-warning btn-sm viewer-hide" data-bs-toggle="modal" data-bs-target="#fuelModal" onclick="resetFuelForm()"><i class="bi bi-plus-lg"></i> Add Fuel Entry</button>
         </div>
     </div>
@@ -259,21 +260,42 @@ function clearScanUI() {
     });
 }
 
-async function onScanFile(input) {
+// Two photos in one go: Scan Receipt + KM -> camera for the BILL, then straight away
+// the camera for the ODOMETER, then one scan of both fills the entry.
+var _scanBillFile = null;
+
+function onBillPicked(input) {
     var f = input.files && input.files[0];
-    input.value = '';  // allow re-selecting the same file later
-    if (!f) return;
+    input.value = '';
+    if (!f) { _scanBillFile = null; return; }
+    _scanBillFile = f;
+    showToast('Bill captured — now take the odometer photo.', 'info');
+    // open the odometer camera right after the bill (small delay so the first camera closes)
+    setTimeout(function(){ document.getElementById('scanOdoFile').click(); }, 350);
+}
+
+function onOdoPicked(input) {
+    var odo = input.files && input.files[0];
+    input.value = '';
+    // odometer is optional — if skipped, still scan the bill alone
+    runCombinedScan(_scanBillFile, odo);
+    _scanBillFile = null;
+}
+
+async function runCombinedScan(bill, odo) {
+    if (!bill && !odo) return;
     var btn = document.getElementById('scanBtn');
     var orig = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading receipt…';
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading photos…';
     try {
         var fd = new FormData();
-        fd.append('file', f);
+        if (bill) fd.append('file', bill);
+        if (odo) fd.append('odometer', odo);
         var res = await fetch('/fuel/api/scan', { method: 'POST', body: fd });
         var json = await res.json();
         if (!res.ok || !json.success) {
-            showToast((json && json.error) || 'Could not read the receipt', 'danger');
+            showToast((json && json.error) || 'Could not read the photos', 'danger');
             return;
         }
         prefillFromScan(json.data);
@@ -346,8 +368,11 @@ function prefillFromScan(d) {
     // refresh the searchable-dropdown widget so its text box reflects the set value
     if (fv._ss && fv._ss.refresh) { try { fv._ss.refresh(); } catch(e){} }
 
+    var kmMsg = (d.kilometre !== '' && d.kilometre != null)
+        ? ' KM read from the odometer — check it.'
+        : ' <span class="text-danger">No KM read — tap <b>Scan odometer</b> (next to KM Reading) or type it in.</span>';
     document.getElementById('scanBannerText').innerHTML =
-        'Scanned from receipt — review the highlighted fields, then tap <b>Scan odometer</b> (next to KM Reading) to read the KM, and <b>Save</b>.' +
+        'Scanned — review the highlighted fields, fix anything wrong, then <b>Save</b>.' + kmMsg +
         (note ? '<br><span class="text-danger">' + note + '</span>' : '');
     document.getElementById('scanBanner').classList.remove('d-none');
     bootstrap.Modal.getOrCreateInstance(fuelModalEl).show();

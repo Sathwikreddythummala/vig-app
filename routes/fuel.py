@@ -68,21 +68,33 @@ async def scan_receipt(request: Request, file: UploadFile | None = File(None), o
     from config import settings
     if not settings.ANTHROPIC_API_KEY:
         return JSONResponse({"error": "Receipt scanning isn't configured yet. Add ANTHROPIC_API_KEY to the server environment."}, 400)
-    # odometer-only when an odometer photo is sent without a bill photo
-    is_odo = odometer is not None and file is None
-    up = odometer if is_odo else file
-    if up is None:
-        return JSONResponse({"error": "No image provided"}, 400)
-    content = await up.read()
-    if not content:
-        return JSONResponse({"error": "Empty file"}, 400)
-    mime = (up.content_type or "image/jpeg").lower()
-    if "pdf" in mime:
-        return JSONResponse({"error": "Please upload a photo/image (JPG/PNG), not a PDF."}, 400)
-    if not mime.startswith("image/"):
-        mime = "image/jpeg"
     import base64, json as _json, httpx, re
-    b64 = base64.standard_b64encode(content).decode()
+    # Collect whatever photos were sent: the bill (`file`) and/or the odometer (`odometer`).
+    # The usual flow sends BOTH at once (bill first, odometer second) in a single request.
+    async def _prep(up):
+        content = await up.read()
+        if not content:
+            return None, "Empty file"
+        m = (up.content_type or "image/jpeg").lower()
+        if "pdf" in m:
+            return None, "Please upload a photo/image (JPG/PNG), not a PDF."
+        if not m.startswith("image/"):
+            m = "image/jpeg"
+        return {"type": "image", "source": {"type": "base64", "media_type": m, "data": base64.standard_b64encode(content).decode()}}, None
+    img_blocks = []
+    if file is not None:
+        blk, err = await _prep(file)
+        if err:
+            return JSONResponse({"error": err}, 400)
+        img_blocks.append(blk)
+    if odometer is not None:
+        blk, err = await _prep(odometer)
+        if err:
+            return JSONResponse({"error": err}, 400)
+        img_blocks.append(blk)
+    if not img_blocks:
+        return JSONResponse({"error": "No image provided"}, 400)
+    is_odo = odometer is not None and file is None   # odometer-only request
     if is_odo:
         prompt = (
             "You are reading a photo of a vehicle's ODOMETER / dashboard. "
@@ -92,8 +104,11 @@ async def scan_receipt(request: Request, file: UploadFile | None = File(None), o
             "null if the number is not clearly readable."
         )
     else:
+        two = odometer is not None   # bill + odometer in one request
         prompt = (
-            "You are reading a photo of an Indian fuel-station receipt (petrol bunk). "
+            "You are reading photos for a fleet fuel entry. The FIRST photo is an Indian fuel-station "
+            "receipt (petrol bunk). " +
+            ("The SECOND photo is the vehicle's ODOMETER / dashboard. " if two else "") +
             "Extract these fields and return ONLY a JSON object, no prose, no code fences:\n"
             '{"date": "YYYY-MM-DD or null", "vehicle_number": "string or null", '
             '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, '
@@ -102,9 +117,12 @@ async def scan_receipt(request: Request, file: UploadFile | None = File(None), o
             "Rules: Dates on these receipts are DD/MM/YY or DD/MM/YYYY (Indian format); "
             "convert to YYYY-MM-DD (two-digit year YY means 20YY). "
             "vehicle_number: copy exactly what's printed next to 'Vehicle No' (may be only digits like 5749). "
-            "litres is the Volume(L); amount is Amount(Rs); rate is Rate(Rs/L). "
-            "odometer_km: the vehicle's km/odometer reading only if it is printed on the bill or written in "
-            "the note; otherwise null. "
+            "litres is the Volume(L); amount is Amount(Rs); rate is Rate(Rs/L). " +
+            ("odometer_km: read the TOTAL distance from the odometer/dashboard photo (digits only); ignore the "
+             "trip meter (Trip A/B), fuel gauge, speed and RPM. "
+             if two else
+             "odometer_km: the vehicle's km/odometer reading only if it is printed on the bill or written in "
+             "the note; otherwise null. ") +
             "Use null for anything not clearly readable. Numbers must be plain (no commas or currency symbols)."
         )
     body = {
@@ -115,10 +133,7 @@ async def scan_receipt(request: Request, file: UploadFile | None = File(None), o
         "output_config": {"effort": "low"},
         "messages": [{
             "role": "user",
-            "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
-                {"type": "text", "text": prompt},
-            ],
+            "content": img_blocks + [{"type": "text", "text": prompt}],
         }],
     }
     try:
