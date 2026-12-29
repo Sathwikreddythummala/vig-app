@@ -93,7 +93,13 @@
                         </div>
                         <div class="col-md-3"><label class="form-label">Litres</label><input type="number" class="form-control glass-input" id="fLitres" min="0" step="0.01" oninput="fuelLitresToAmount()"></div>
                         <div class="col-md-3"><label class="form-label">Amount (₹) *</label><input type="number" class="form-control glass-input" id="fAmount" required min="0" step="0.01"></div>
-                        <div class="col-md-3"><label class="form-label">KM Reading</label><input type="number" class="form-control glass-input" id="fKM" min="0"></div>
+                        <div class="col-md-3">
+                            <label class="form-label d-flex justify-content-between align-items-center">KM Reading
+                                <button type="button" class="btn btn-sm btn-outline-success py-0 px-1 viewer-hide" id="odoScanBtn" style="font-size:.72rem" onclick="document.getElementById('odoScanFile').click()" title="Scan the odometer / dashboard photo"><i class="bi bi-camera"></i> Scan odometer</button>
+                            </label>
+                            <input type="number" class="form-control glass-input" id="fKM" min="0">
+                            <input type="file" id="odoScanFile" accept="image/*" capture="environment" style="display:none" onchange="onOdoScanFile(this)">
+                        </div>
                         <div class="col-md-3"><label class="form-label">Payment Status</label>
                             <select class="form-select glass-input" id="fPayStatus" onchange="onPayStatusChange()"><option>Paid</option><option>Unpaid</option></select>
                         </div>
@@ -279,6 +285,40 @@ async function onScanFile(input) {
     }
 }
 
+// ---- Scan Odometer (fills only the KM field; works inside the open modal) ----
+async function onOdoScanFile(input) {
+    var f = input.files && input.files[0];
+    input.value = '';
+    if (!f) return;
+    var btn = document.getElementById('odoScanBtn');
+    var orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading…';
+    try {
+        var fd = new FormData();
+        fd.append('odometer', f);
+        var res = await fetch('/fuel/api/scan', { method: 'POST', body: fd });
+        var json = await res.json();
+        if (!res.ok || !json.success) {
+            showToast((json && json.error) || 'Could not read the odometer', 'danger');
+            return;
+        }
+        var km = json.data && json.data.kilometre;
+        if (km !== '' && km != null) {
+            var el = document.getElementById('fKM');
+            el.value = km; el.classList.add('scan-filled');
+            showToast('Odometer read: ' + km + ' km — check it, then Save.', 'success');
+        } else {
+            showToast('Couldn\'t read the KM from that photo — please type it in.', 'warning');
+        }
+    } catch (e) {
+        showToast('Scan failed: ' + e, 'danger');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+    }
+}
+
 function prefillFromScan(d) {
     resetFuelForm();              // start clean (also hides banner/highlights)
     var hl = function(id){ var el=document.getElementById(id); if(!el) return; el.classList.add('scan-filled'); if(el._ss && el._ss.input) el._ss.input.classList.add('scan-filled'); };
@@ -291,6 +331,7 @@ function prefillFromScan(d) {
         hl('fAmount');
     }
     if (d.fuel_station) { document.getElementById('fStation').value = d.fuel_station; hl('fStation'); }
+    if (d.kilometre !== '' && d.kilometre != null) { document.getElementById('fKM').value = d.kilometre; hl('fKM'); }
 
     var note = '';
     var fv = document.getElementById('fVehicle');
@@ -306,7 +347,7 @@ function prefillFromScan(d) {
     if (fv._ss && fv._ss.refresh) { try { fv._ss.refresh(); } catch(e){} }
 
     document.getElementById('scanBannerText').innerHTML =
-        'Scanned from receipt — review the highlighted fields, fix anything wrong, then <b>Save</b> to approve.' +
+        'Scanned from receipt — review the highlighted fields, then tap <b>Scan odometer</b> (next to KM Reading) to read the KM, and <b>Save</b>.' +
         (note ? '<br><span class="text-danger">' + note + '</span>' : '');
     document.getElementById('scanBanner').classList.remove('d-none');
     bootstrap.Modal.getOrCreateInstance(fuelModalEl).show();

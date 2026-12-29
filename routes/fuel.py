@@ -57,37 +57,56 @@ def _match_vehicle_number(scanned: str) -> str:
 
 
 @router.post("/api/scan")
-async def scan_receipt(request: Request, file: UploadFile = File(...)):
-    """Read a fuel-receipt photo with AI vision and return extracted fields for
-    the user to review before saving. Does NOT create any entry."""
+async def scan_receipt(request: Request, file: UploadFile | None = File(None), odometer: UploadFile | None = File(None)):
+    """Read a fuel-receipt photo (or a vehicle odometer/dashboard photo) with AI
+    vision and return extracted fields for the user to review before saving.
+    Two-step flow like the driver app: scan the bill (`file`), then the odometer
+    (`odometer`). Does NOT create any entry."""
     user = get_user(request)
     if not user:
         return JSONResponse({"error": "Unauthorized"}, 401)
     from config import settings
     if not settings.ANTHROPIC_API_KEY:
         return JSONResponse({"error": "Receipt scanning isn't configured yet. Add ANTHROPIC_API_KEY to the server environment."}, 400)
-    content = await file.read()
+    # odometer-only when an odometer photo is sent without a bill photo
+    is_odo = odometer is not None and file is None
+    up = odometer if is_odo else file
+    if up is None:
+        return JSONResponse({"error": "No image provided"}, 400)
+    content = await up.read()
     if not content:
         return JSONResponse({"error": "Empty file"}, 400)
-    mime = (file.content_type or "image/jpeg").lower()
+    mime = (up.content_type or "image/jpeg").lower()
     if "pdf" in mime:
-        return JSONResponse({"error": "Please upload a photo/image of the receipt (JPG/PNG), not a PDF."}, 400)
+        return JSONResponse({"error": "Please upload a photo/image (JPG/PNG), not a PDF."}, 400)
     if not mime.startswith("image/"):
         mime = "image/jpeg"
     import base64, json as _json, httpx, re
     b64 = base64.standard_b64encode(content).decode()
-    prompt = (
-        "You are reading a photo of an Indian fuel-station receipt (petrol bunk). "
-        "Extract these fields and return ONLY a JSON object, no prose, no code fences:\n"
-        '{"date": "YYYY-MM-DD or null", "vehicle_number": "string or null", '
-        '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, '
-        '"rate": number or null, "amount": number or null, "fuel_station": "string or null"}\n'
-        "Rules: Dates on these receipts are DD/MM/YY or DD/MM/YYYY (Indian format); "
-        "convert to YYYY-MM-DD (two-digit year YY means 20YY). "
-        "vehicle_number: copy exactly what's printed next to 'Vehicle No' (may be only digits like 5749). "
-        "litres is the Volume(L); amount is Amount(Rs); rate is Rate(Rs/L). "
-        "Use null for anything not clearly readable. Numbers must be plain (no commas or currency symbols)."
-    )
+    if is_odo:
+        prompt = (
+            "You are reading a photo of a vehicle's ODOMETER / dashboard. "
+            'Return ONLY a JSON object, no prose, no code fences:\n{"odometer_km": integer or null}\n'
+            "Read the TOTAL distance (the main odometer), digits only. Ignore the trip meter "
+            "(Trip A/Trip B) when a separate total is shown, and ignore the fuel gauge, speed and RPM. "
+            "null if the number is not clearly readable."
+        )
+    else:
+        prompt = (
+            "You are reading a photo of an Indian fuel-station receipt (petrol bunk). "
+            "Extract these fields and return ONLY a JSON object, no prose, no code fences:\n"
+            '{"date": "YYYY-MM-DD or null", "vehicle_number": "string or null", '
+            '"fuel_type": "Diesel|Petrol|AdBlue|null", "litres": number or null, '
+            '"rate": number or null, "amount": number or null, "fuel_station": "string or null", '
+            '"odometer_km": integer or null}\n'
+            "Rules: Dates on these receipts are DD/MM/YY or DD/MM/YYYY (Indian format); "
+            "convert to YYYY-MM-DD (two-digit year YY means 20YY). "
+            "vehicle_number: copy exactly what's printed next to 'Vehicle No' (may be only digits like 5749). "
+            "litres is the Volume(L); amount is Amount(Rs); rate is Rate(Rs/L). "
+            "odometer_km: the vehicle's km/odometer reading only if it is printed on the bill or written in "
+            "the note; otherwise null. "
+            "Use null for anything not clearly readable. Numbers must be plain (no commas or currency symbols)."
+        )
     body = {
         "model": settings.OCR_MODEL,
         # Headroom for the model's internal thinking before the JSON (a low cap
@@ -137,13 +156,19 @@ async def scan_receipt(request: Request, file: UploadFile = File(...)):
         data = _json.loads(m.group(0))
     except Exception:
         return JSONResponse({"error": "Couldn't parse the scanned details — please enter manually.", "raw": text[:300]}, 422)
-    scanned_vehicle = (data.get("vehicle_number") or "")
-    matched = _match_vehicle_number(scanned_vehicle)
     def _num(x):
         try:
             return round(float(x), 2) if x is not None and str(x) != "" else ""
         except Exception:
             return ""
+    def _km(x):
+        s = re.sub(r"[^0-9]", "", str(x if x is not None else ""))
+        return s or ""
+    if is_odo:
+        # odometer-only scan: just the km reading
+        return {"success": True, "data": {"kilometre": _km(data.get("odometer_km"))}}
+    scanned_vehicle = (data.get("vehicle_number") or "")
+    matched = _match_vehicle_number(scanned_vehicle)
     out = {
         "date": data.get("date") or "",
         "vehicle_scanned": scanned_vehicle,
@@ -153,6 +178,7 @@ async def scan_receipt(request: Request, file: UploadFile = File(...)):
         "rate": _num(data.get("rate")),
         "amount": _num(data.get("amount")),
         "fuel_station": data.get("fuel_station") or "",
+        "kilometre": _km(data.get("odometer_km")),   # usually '' — km lives on the odometer, scanned next
     }
     return {"success": True, "data": out}
 
