@@ -266,6 +266,8 @@ async def list_expenses(
     subcategory: str = "",
     paid_by: str = "",
     search: str = "",
+    sort: str = "",
+    sort_dir: str = "asc",
     page: int = 1,
     per_page: int = 25,
 ):
@@ -295,6 +297,9 @@ async def list_expenses(
                    "SubCategory", "PaidBy", "PaymentMode", "Amount", "ExpenseFor", "ForMonth", "ExpenseDate")
         expenses = [e for e in expenses if any(s in str(e.get(f, "")).lower() for f in _fields)]
     expenses.sort(key=lambda x: str(x.get("CreatedDate", "")), reverse=True)
+    if sort:
+        from utils.sorting import sort_records
+        expenses = sort_records(expenses, sort, sort_dir)
     total = len(expenses)
     start = (page - 1) * per_page
     paginated = expenses[start:start + per_page]

@@ -193,6 +193,8 @@ async def list_fuel(
     driver: str = "",
     fuel_type: str = "",
     payment_status: str = "",
+    sort: str = "",
+    sort_dir: str = "asc",
     page: int = 1,
     per_page: int = 25,
 ):
@@ -216,6 +218,9 @@ async def list_fuel(
     records = filter_multi(records, "DriverName", driver)
     records = filter_multi(records, "FuelType", fuel_type)
     records.sort(key=lambda x: str(x.get("EntryDate", "")), reverse=True)
+    if sort:
+        from utils.sorting import sort_records
+        records = sort_records(records, sort, sort_dir)
     total = len(records)
     total_amount = sum(float(r.get("Amount", 0) or 0) for r in records)
     total_litres = sum(float(r.get("Litres", 0) or 0) for r in records)

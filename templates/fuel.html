@@ -51,8 +51,8 @@
         <span class="text-muted"><span id="totalRecords">0</span> entries</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-hover glass-table">
-            <thead><tr><th>Date</th><th>Vehicle</th><th>Driver</th><th>Fuel Type</th><th>Litres</th><th>Amount</th><th>KM Reading</th><th class="km-run-col">Km Run</th><th>Station</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead>
+        <table class="table table-hover glass-table" data-server-sort="loadFuel">
+            <thead><tr><th data-sort-key="EntryDate">Date</th><th data-sort-key="VehicleNumber">Vehicle</th><th data-sort-key="DriverName">Driver</th><th data-sort-key="FuelType">Fuel Type</th><th data-sort-key="Litres">Litres</th><th data-sort-key="Amount">Amount</th><th data-sort-key="Kilometre">KM Reading</th><th class="km-run-col">Km Run</th><th data-sort-key="FuelStation">Station</th><th data-sort-key="PaymentMode">Payment</th><th data-sort-key="PaymentStatus">Status</th><th>Actions</th></tr></thead>
             <tbody id="fuelTable"><tr><td colspan="12" class="text-center"><div class="spinner-border spinner-border-sm text-warning"></div></td></tr></tbody>
         </table>
     </div>
@@ -186,6 +186,8 @@ async function loadStats() {
 async function loadFuel(page) {
     currentPage = page||1;
     var params = new URLSearchParams({page:currentPage,month:document.getElementById('filterMonth').value,date_from:document.getElementById('filterDateFrom').value,date_to:document.getElementById('filterDateTo').value,vehicle:document.getElementById('filterVehicle').value,driver:document.getElementById('filterDriver').value,fuel_type:document.getElementById('filterFuelType').value,payment_status:document.getElementById('filterPaymentStatus').value});
+    var _ss = (window.__sortState || {}).loadFuel;
+    if (_ss && _ss.key) { params.set('sort', _ss.key); params.set('sort_dir', _ss.dir); }
     var res = await fetch('/fuel/api/list?'+params); var data = await res.json();
     document.getElementById('totalAmount').textContent = '₹'+Number(data.total_amount||0).toLocaleString('en-IN');
     document.getElementById('totalLitres').textContent = Number(data.total_litres||0).toLocaleString('en-IN');

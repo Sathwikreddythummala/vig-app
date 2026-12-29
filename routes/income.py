@@ -37,6 +37,8 @@ async def list_income(
     vendor: str = "",
     payment_status: str = "",
     search: str = "",
+    sort: str = "",
+    sort_dir: str = "asc",
     page: int = 1,
     per_page: int = 25,
 ):
@@ -56,6 +58,9 @@ async def list_income(
         s = search.lower()
         records = [r for r in records if s in str(r.get("VehicleNumber", "")).lower() or s in str(r.get("VendorName", "")).lower() or s in str(r.get("TripFrom", "")).lower() or s in str(r.get("TripTo", "")).lower() or s in str(r.get("Material", "")).lower()]
     records.sort(key=lambda x: str(x.get("IncomeDate", "")), reverse=True)
+    if sort:
+        from utils.sorting import sort_records
+        records = sort_records(records, sort, sort_dir)
     total = len(records)
     total_amount = sum(float(r.get("Amount", 0) or 0) for r in records)
     total_pending = sum(float(r.get("Amount", 0) or 0) for r in records if str(r.get("PaymentStatus", "")) == "Pending")

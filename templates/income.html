@@ -35,8 +35,8 @@
         <span class="text-muted"><span id="totalRecords">0</span> records</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-hover glass-table">
-            <thead><tr><th>Date</th><th>Vehicle</th><th>Driver</th><th>Vendor</th><th>From</th><th>To</th><th>Material</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Payment</th><th>Actions</th></tr></thead>
+        <table class="table table-hover glass-table" data-server-sort="loadIncome">
+            <thead><tr><th data-sort-key="IncomeDate">Date</th><th data-sort-key="VehicleNumber">Vehicle</th><th data-sort-key="DriverName">Driver</th><th data-sort-key="VendorName">Vendor</th><th data-sort-key="TripFrom">From</th><th data-sort-key="TripTo">To</th><th data-sort-key="Material">Material</th><th data-sort-key="Quantity">Qty</th><th data-sort-key="Rate">Rate</th><th data-sort-key="Amount">Amount</th><th data-sort-key="PaymentStatus">Payment</th><th>Actions</th></tr></thead>
             <tbody id="incomeTable"><tr><td colspan="12" class="text-center"><div class="spinner-border spinner-border-sm text-warning"></div></td></tr></tbody>
         </table>
     </div>
@@ -138,6 +138,8 @@ async function loadStats() {
 async function loadIncome(page) {
     currentPage=page||1;
     var params=new URLSearchParams({page:currentPage,date_from:document.getElementById('filterDateFrom').value,date_to:document.getElementById('filterDateTo').value,vehicle:document.getElementById('filterVehicle').value,vendor:document.getElementById('filterVendor').value,payment_status:document.getElementById('filterPayStatus').value});
+    var _ss = (window.__sortState || {}).loadIncome;
+    if (_ss && _ss.key) { params.set('sort', _ss.key); params.set('sort_dir', _ss.dir); }
     var res=await fetch('/income/api/list?'+params); var data=await res.json();
     document.getElementById('totalAmount').textContent='₹'+Number(data.total_amount||0).toLocaleString('en-IN');
     document.getElementById('pendingAmount').textContent='₹'+Number(data.total_pending||0).toLocaleString('en-IN');

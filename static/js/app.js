@@ -413,15 +413,41 @@ function sortTableByColumn(table, colIdx, th) {
     trailing.forEach(function (r) { tbody.appendChild(r); });  // keep totals row pinned at the bottom
 }
 
+// Server-side sort: for a paginated list, clicking a header must sort the WHOLE
+// dataset (then re-paginate), not just the rows on the current page. A table opts
+// in with data-server-sort="loaderFnName"; each sortable <th> carries
+// data-sort-key="FieldName". Clicking records the sort in window.__sortState and
+// re-invokes the loader at page 1 (the loader reads __sortState -> sends ?sort=...).
+function serverSortByColumn(table, th, loaderName) {
+    var key = th.dataset.sortKey;
+    if (!key) return;
+    var dir = th.dataset.sortDir === 'asc' ? 'desc' : 'asc';   // toggle asc <-> desc
+    var head = th.parentNode;
+    Array.prototype.forEach.call(head.cells, function (c) {
+        c.dataset.sortDir = '';
+        var ar = c.querySelector('.sort-arrow');
+        if (ar) { ar.textContent = ' ⇅'; ar.style.opacity = '0.35'; }
+    });
+    th.dataset.sortDir = dir;
+    var arrow = th.querySelector('.sort-arrow');
+    if (arrow) { arrow.textContent = dir === 'asc' ? ' ↑' : ' ↓'; arrow.style.opacity = '1'; }
+    window.__sortState = window.__sortState || {};
+    window.__sortState[loaderName] = { key: key, dir: dir };
+    if (typeof window[loaderName] === 'function') window[loaderName](1);
+}
+
 function makeTablesSortable(root) {
     (root || document).querySelectorAll('table.glass-table:not([data-no-sort])').forEach(function (table) {
         var thead = table.tHead;
         if (!thead || !thead.rows.length) return;
         var headerRow = thead.rows[thead.rows.length - 1];
+        var serverLoader = table.dataset.serverSort || '';   // '' => legacy client-side DOM sort
         Array.prototype.forEach.call(headerRow.cells, function (th, idx) {
             if (th.dataset.sortBound) return;
             var label = th.textContent.trim().toLowerCase();
             if (!label || label === 'actions' || label === 'action' || 'noSort' in th.dataset) return;
+            // server-sort tables: only columns given an explicit data-sort-key are sortable
+            if (serverLoader && !th.dataset.sortKey) return;
             th.dataset.sortBound = '1';
             th.style.cursor = 'pointer';
             th.style.userSelect = 'none';
@@ -432,7 +458,11 @@ function makeTablesSortable(root) {
             arrow.style.fontSize = '0.85em';
             arrow.textContent = ' ⇅';
             th.appendChild(arrow);
-            th.addEventListener('click', function () { sortTableByColumn(table, idx, th); });
+            if (serverLoader) {
+                th.addEventListener('click', function () { serverSortByColumn(table, th, serverLoader); });
+            } else {
+                th.addEventListener('click', function () { sortTableByColumn(table, idx, th); });
+            }
         });
     });
 }
