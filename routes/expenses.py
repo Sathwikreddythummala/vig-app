@@ -101,30 +101,37 @@ def _scan_prompt() -> str:
         '{"date": "YYYY-MM-DD or null", "amount": number or null, '
         '"payee": "who was paid / merchant name, or null", '
         '"note": "any message/note on the payment, or null", '
-        '"utr": "the UPI transaction ID / UTR / reference number if shown (usually a 12-digit number labelled UTR, Transaction ID, UPI Ref No, Reference ID or Txn ID), or null", '
-        '"payment_time": "the time the payment was made, as 24-hour HH:MM (convert 3:45 PM -> 15:45), or null", '
+        '"utr": "the 12-digit bank UTR / reference number, or null", '
+        '"payment_time": "the time of the payment as 24-hour HH:MM (convert 3:45 PM -> 15:45), or null", '
         '"payment_mode": "UPI|Cash|Bank Transfer|Card|Cheque or null", '
         '"category": "one of the category names below, or null", '
         '"subcategory": "a sub-category of that category, or null", '
-        '"vehicle_numbers": ["each vehicle the payment is for — a full registration number OR just the last-4-digits written in the note; usually one, sometimes two; [] if none"], '
+        '"vehicle_numbers": ["each vehicle the payment is for — a full registration number OR just the last-4-digits — found in EITHER the paid-to / recipient name OR the payment message/note; usually one, sometimes two; [] if none"], '
         '"expense_for": "Vehicle Expense|Company Expense or null"}\n\n'
         "Categories to choose from (pick the single best fit from the payee name and note):\n"
         f"{cat_help}\n\n"
         "Rules: Indian dates are DD/MM/YY(YY) or '15 Dec 2026'; convert to YYYY-MM-DD "
         "(two-digit year YY means 20YY). amount is the rupee amount paid (plain number, "
         "no commas or symbols). A PhonePe/GPay/Paytm/UPI receipt means payment_mode='UPI'. "
-        "utr: read the long transaction/UTR/reference number exactly as printed (digits only, "
-        "no spaces); null if not visible. payment_time: the clock time of the payment shown on "
-        "the receipt, converted to 24-hour HH:MM; null if not shown. "
+        "utr: prefer the number printed next to the label 'UTR' (a 12-digit bank reference); "
+        "if there is no UTR line, fall back to the 'UPI Ref No' / 'Reference ID' / 'RRN' number. "
+        "Do NOT use the app's own 'Transaction ID' (e.g. a value starting with 'T' followed by many "
+        "digits) when a UTR/UPI-Ref number exists. Read digits only, no spaces; null if none is visible. "
+        "payment_time: the clock time of the payment — usually in the receipt's header next to the date "
+        "(e.g. '05:35 pm on 25 Dec 2026' -> 17:35, or '25 Dec 2026, 5:35 PM' -> 17:35). Convert to "
+        "24-hour HH:MM; null if no time is shown anywhere. "
         "category/subcategory: choose only from the list above using the payee and note as "
         "clues (e.g. a petrol bunk -> Fuel/Diesel; a tyre shop -> Tyres; a person's name with "
         "'salary'/'advance' -> Driver Expense; toll/FASTag -> Fastag; RTO/tax -> Permit or "
         "Quarterly Tax/Green Tax; a workshop/mechanic -> Maintenance). If unsure, use null — "
         "do NOT guess a category that isn't supported by what's on the receipt. "
-        "vehicle_numbers: the payer usually types just the LAST 4 DIGITS of the vehicle number "
-        "in the payment message/note (e.g. '3393', 'veh 3393', 'diesel 3393'); capture each such "
-        "number exactly as written. If the note refers to TWO different vehicles (e.g. '3393 3547', "
-        "'3393/3547', 'split 3393 3547'), return BOTH — it's a combined payment to be split across them. "
+        "vehicle_numbers: the vehicle may appear in the PAID-TO / RECIPIENT NAME (e.g. a contact saved "
+        "as 'Sakesh 3041', 'TG08W3041', '3041 driver') OR in the PAYMENT MESSAGE/NOTE — ALWAYS check "
+        "BOTH places. The payer usually types just the LAST 4 DIGITS (e.g. '3393', 'veh 3393', "
+        "'diesel 3393'); capture each such number exactly as written. If either the name or the note "
+        "refers to TWO different vehicles (e.g. '0541 tyre rod and 2625 helper', '3393 3547', "
+        "'3393/3547'), return BOTH — it's a combined payment to be split across them. Ignore phone "
+        "numbers, amounts, dates, UPI IDs and the UTR when looking for vehicle digits. "
         "expense_for: 'Vehicle Expense' when it clearly relates to a specific vehicle, else "
         "'Company Expense' for office/general spends. Use null for anything not clearly readable."
     )
