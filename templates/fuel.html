@@ -573,11 +573,20 @@ async function saveFuel() {
     };
     if (!payload.EntryDate || !payload.VehicleNumber || !payload.Amount) { showToast('Fill required fields','danger'); return; }
     if (payload.PaymentStatus==='Unpaid' && !payload.FuelStation.trim()) { showToast('Enter the fuel station for credit (unpaid) fuel','danger'); return; }
+    var url = id ? '/fuel/api/'+id : '/fuel/api/add';
+    var method = id ? 'PUT' : 'POST';
+    async function post(p) {
+        var res = await fetch(url, { method:method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(p) });
+        return res.json();
+    }
     try {
-        var url = id ? '/fuel/api/'+id : '/fuel/api/add';
-        var method = id ? 'PUT' : 'POST';
-        var res = await fetch(url, { method:method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-        var data = await res.json();
+        var data = await post(payload);
+        // Possible duplicate — don't block; ask the admin whether to save anyway.
+        if (data.duplicate) {
+            if (!confirm((data.error || 'A matching fuel entry already exists.') + '\n\nSave it anyway?')) return;
+            payload.allow_duplicate = true;
+            data = await post(payload);
+        }
         if (data.success) {
             try { var L=parseFloat(payload.Litres)||0, A=parseFloat(payload.Amount)||0; if(L>0&&A>0&&window.UX) UX.setLast('fuelRate', Math.round(A/L*100)/100); } catch(e){}
             await uploadEntityDoc('fFile','Fuel', id||data.fuel_id, 'Receipt'); hideFuelModal(); showToast(id?'Updated':'Added','success'); loadFuel(currentPage); loadStats(); if(currentTab==='credit') loadCredit();
