@@ -4,6 +4,21 @@
 {% block head %}
 <style>
 .scan-filled { border-color:#4CAF50 !important; box-shadow:0 0 0 2px rgba(76,175,80,0.25) !important; }
+/* Camera overlay — same two-photo flow as the driver app (receipt, then vehicle reading) */
+.cam-overlay{position:fixed;inset:0;z-index:3000;background:#000;overflow:hidden}
+.cam-top{position:absolute;top:0;left:0;right:0;padding:16px 14px 22px;background:linear-gradient(rgba(0,0,0,.65),transparent);color:#fff;text-align:center}
+.cam-step{font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.9;margin-bottom:5px}
+.cam-prompt div{font-size:1rem;font-weight:600;line-height:1.55;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.cam-thumbs{position:absolute;left:14px;bottom:126px;display:flex;gap:8px}
+.cam-thumbs .ct{width:54px;height:54px;border-radius:10px;border:2px solid #fff;background-size:cover;background-position:center;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+.cam-native-body{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:0 26px;text-align:center}
+.cam-native-icon{font-size:4.6rem;color:rgba(255,255,255,.85);line-height:1}
+.cam-take{max-width:330px;width:100%;font-size:1.15rem;padding:16px;font-weight:700}
+.cam-take:disabled{opacity:.5}
+.cam-controls{position:absolute;left:0;right:0;bottom:0;height:118px;display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:linear-gradient(transparent,rgba(0,0,0,.65))}
+.cam-close,.cam-retake{width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.4);font-size:1.15rem;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.cam-busy{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.72);color:#fff;font-weight:600}
+.cam-busy[hidden],.cam-retake[hidden],.cam-overlay[hidden]{display:none}
 </style>
 {% endblock %}
 {% block content %}
@@ -39,9 +54,7 @@
         <div class="d-flex gap-2">
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelExcel()"><i class="bi bi-file-earmark-excel"></i> Excel</button>
             <button class="btn btn-outline-warning btn-sm" onclick="exportFuelPDF()"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
-            <button class="btn btn-outline-success btn-sm viewer-hide" id="scanBtn" onclick="document.getElementById('scanFile').click()"><i class="bi bi-camera"></i> Scan Receipt + KM</button>
-            <input type="file" id="scanFile" accept="image/*" capture="environment" style="display:none" onchange="onBillPicked(this)">
-            <input type="file" id="scanOdoFile" accept="image/*" capture="environment" style="display:none" onchange="onOdoPicked(this)">
+            <button class="btn btn-outline-success btn-sm viewer-hide" id="scanBtn" onclick="openFuelCamera()"><i class="bi bi-camera"></i> Scan Receipt + KM</button>
             <button class="btn btn-warning btn-sm viewer-hide" data-bs-toggle="modal" data-bs-target="#fuelModal" onclick="resetFuelForm()"><i class="bi bi-plus-lg"></i> Add Fuel Entry</button>
         </div>
     </div>
@@ -118,6 +131,30 @@
                 <button type="button" class="btn btn-warning" onclick="saveFuel()"><i class="bi bi-check-lg"></i> Save</button>
             </div>
         </div>
+    </div>
+</div>
+
+<!-- Camera overlay: two photos (receipt, then vehicle reading) — same flow as the driver app -->
+<input type="file" accept="image/*" capture="environment" id="fcamInput" style="display:none">
+<div class="cam-overlay" id="fcamOverlay" hidden>
+    <div class="cam-top">
+        <div class="cam-step" id="fcamStep">Photo 1 of 2</div>
+        <div class="cam-prompt"><div id="fcamPrompt">📄 Photo of the fuel receipt / bill</div></div>
+    </div>
+    <div class="cam-native-body">
+        <div class="cam-native-icon"><i class="bi bi-camera-fill"></i></div>
+        <button type="button" class="btn btn-success cam-take" id="fcamShutter" onclick="takeFuelPhoto()">
+            <i class="bi bi-camera-fill"></i> <span id="fcamTakeText">Take Photo 1</span>
+        </button>
+    </div>
+    <div class="cam-thumbs" id="fcamThumbs"></div>
+    <div class="cam-busy" id="fcamBusy" hidden>
+        <div class="spinner-border text-light"></div>
+        <div class="mt-2" id="fcamBusyText">Reading…</div>
+    </div>
+    <div class="cam-controls">
+        <button type="button" class="cam-close" id="fcamClose" onclick="closeFuelCamera()"><i class="bi bi-x-lg"></i></button>
+        <button type="button" class="cam-retake" id="fcamRetake" onclick="retakeFuelLast()" hidden><i class="bi bi-arrow-counterclockwise"></i></button>
     </div>
 </div>
 {% endblock %}
@@ -253,57 +290,144 @@ function resetFuelForm() {
 function clearScanUI() {
     var b = document.getElementById('scanBanner');
     if (b) b.classList.add('d-none');
-    ['fDate','fVehicle','fFuelType','fLitres','fAmount','fStation'].forEach(function(id){
+    ['fDate','fVehicle','fFuelType','fLitres','fAmount','fStation','fKM'].forEach(function(id){
         var el = document.getElementById(id); if (!el) return;
         el.classList.remove('scan-filled');
         if (el._ss && el._ss.input) el._ss.input.classList.remove('scan-filled');
     });
 }
 
-// Two photos in one go: Scan Receipt + KM -> camera for the BILL, then straight away
-// the camera for the ODOMETER, then one scan of both fills the entry.
-var _scanBillFile = null;
-
-function onBillPicked(input) {
-    var f = input.files && input.files[0];
-    input.value = '';
-    if (!f) { _scanBillFile = null; return; }
-    _scanBillFile = f;
-    showToast('Bill captured — now take the odometer photo.', 'info');
-    // open the odometer camera right after the bill (small delay so the first camera closes)
-    setTimeout(function(){ document.getElementById('scanOdoFile').click(); }, 350);
+// ---- Camera overlay: two photos (receipt, then vehicle reading), then one scan fills the form.
+//      Same flow as the driver app — explicit "Take Photo 1 / 2" taps (no flaky auto-open). ----
+var fcamShots = [null, null];   // [0]=receipt/bill, [1]=vehicle meter reading
+var fcamQueue = [0, 1];         // slots still to capture, in order
+var fcamActive = 0;             // slot currently being captured
+var fcamRetry = false;          // true while re-asking an unclear photo
+var fcamThumbUrls = [];
+var fcamBusy = false;
+var FCAM_PROMPTS = [
+    { step: 'Photo 1 of 2', en: '📄 Photo of the fuel receipt / bill' },
+    { step: 'Photo 2 of 2', en: '🚚 Photo of the vehicle meter reading (odometer)' },
+];
+var FCAM_RETAKE = [
+    '⚠️ The receipt photo was not clear — take it again',
+    '⚠️ The odometer photo was not clear — take it again',
+];
+function fcamCount() { return fcamShots.filter(function(b){ return b; }).length; }
+function fcamRenderPrompt() {
+    document.getElementById('fcamStep').textContent = fcamRetry ? 'Retake' : FCAM_PROMPTS[fcamActive].step;
+    document.getElementById('fcamTakeText').textContent = fcamRetry ? 'Retake Photo' : ('Take Photo ' + (fcamActive + 1));
+    document.getElementById('fcamPrompt').textContent = fcamRetry ? FCAM_RETAKE[fcamActive] : FCAM_PROMPTS[fcamActive].en;
+    document.getElementById('fcamRetake').hidden = (fcamCount() === 0);
+    fcamThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
+    fcamThumbUrls = [];
+    var tc = document.getElementById('fcamThumbs'); tc.innerHTML = '';
+    fcamShots.forEach(function(b){
+        if (!b) return;
+        var u = URL.createObjectURL(b); fcamThumbUrls.push(u);
+        var el = document.createElement('div'); el.className = 'ct';
+        el.style.backgroundImage = 'url(' + u + ')';
+        tc.appendChild(el);
+    });
 }
-
-function onOdoPicked(input) {
-    var odo = input.files && input.files[0];
-    input.value = '';
-    // odometer is optional — if skipped, still scan the bill alone
-    runCombinedScan(_scanBillFile, odo);
-    _scanBillFile = null;
+function openFuelCamera() {
+    fcamShots = [null, null]; fcamQueue = [0, 1]; fcamActive = 0; fcamRetry = false; fcamBusy = false;
+    document.getElementById('fcamBusy').hidden = true;
+    document.getElementById('fcamShutter').disabled = false;
+    document.getElementById('fcamOverlay').hidden = false;
+    fcamRenderPrompt();
 }
-
-async function runCombinedScan(bill, odo) {
-    if (!bill && !odo) return;
-    var btn = document.getElementById('scanBtn');
-    var orig = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Reading photos…';
+// Open the phone's OWN camera app for the current photo (full sensor quality). One tap = one photo.
+function takeFuelPhoto() {
+    if (fcamBusy) return;
+    var input = document.getElementById('fcamInput');
+    input.value = '';
+    input.onchange = async function () {
+        var file = input.files && input.files[0];
+        input.onchange = null;
+        if (!file) return;   // user backed out of the camera
+        document.getElementById('fcamShutter').disabled = true;
+        document.getElementById('fcamBusyText').textContent = 'Processing photo…';
+        document.getElementById('fcamBusy').hidden = false;
+        var blob = await fileToJpegBlob(file, 2200, 0.9);
+        document.getElementById('fcamBusy').hidden = true;
+        document.getElementById('fcamShutter').disabled = false;
+        fcamShots[fcamActive] = blob;
+        fcamQueue.shift();
+        if (fcamQueue.length) { fcamActive = fcamQueue[0]; fcamRetry = false; fcamRenderPrompt(); }
+        else processFuelShots();
+    };
+    input.click();
+}
+// Downscale a full-size photo to a crisp, upload-friendly JPEG (keeps text sharp for the reader).
+async function fileToJpegBlob(file, maxEdge, quality) {
     try {
-        var fd = new FormData();
-        if (bill) fd.append('file', bill);
-        if (odo) fd.append('odometer', odo);
-        var res = await fetch('/fuel/api/scan', { method: 'POST', body: fd });
-        var json = await res.json();
-        if (!res.ok || !json.success) {
-            showToast((json && json.error) || 'Could not read the photos', 'danger');
+        var bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        var scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * scale);
+        c.height = Math.round(bmp.height * scale);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        if (bmp.close) bmp.close();
+        return await new Promise(function (res) { c.toBlob(function (b) { res(b || file); }, 'image/jpeg', quality); });
+    } catch (e) { return file; }
+}
+function closeFuelCamera() {
+    document.getElementById('fcamOverlay').hidden = true;
+    fcamThumbUrls.forEach(function(u){ URL.revokeObjectURL(u); });
+    fcamThumbUrls = []; fcamShots = [null, null]; fcamQueue = [0, 1]; fcamActive = 0; fcamRetry = false;
+}
+function retakeFuelLast() {
+    if (fcamBusy) return;
+    for (var i = fcamShots.length - 1; i >= 0; i--) {
+        if (fcamShots[i]) {
+            fcamShots[i] = null; fcamActive = i;
+            if (fcamQueue.indexOf(i) < 0) fcamQueue.unshift(i);
+            fcamRetry = true; fcamRenderPrompt();
             return;
         }
-        prefillFromScan(json.data);
+    }
+}
+// Re-ask ONLY the unclear photo(s), keeping the clear one(s).
+function reaskFuel(slots, errMsg) {
+    document.getElementById('fcamBusy').hidden = true;
+    document.getElementById('fcamShutter').disabled = false;
+    document.getElementById('fcamOverlay').hidden = false;
+    slots = (slots && slots.length) ? slots.slice() : [0, 1];
+    slots.sort();
+    slots.forEach(function(i){ fcamShots[i] = null; });
+    fcamQueue = slots.slice();
+    fcamActive = fcamQueue[0];
+    fcamRetry = true;
+    showToast(errMsg || (slots[0] === 1 ? FCAM_RETAKE[1] : FCAM_RETAKE[0]), 'danger');
+    fcamRenderPrompt();
+}
+// Both photos captured: scan them together, then fill the form for review (admin does NOT auto-save).
+async function processFuelShots() {
+    if (fcamBusy) return;
+    fcamBusy = true;
+    document.getElementById('fcamShutter').disabled = true;
+    document.getElementById('fcamBusyText').textContent = 'Reading…';
+    document.getElementById('fcamBusy').hidden = false;
+    try {
+        var fd = new FormData();
+        if (fcamShots[0]) fd.append('file', fcamShots[0], 'bill.jpg');
+        if (fcamShots[1]) fd.append('odometer', fcamShots[1], 'odometer.jpg');
+        var res = await fetch('/fuel/api/scan', { method: 'POST', body: fd });
+        var json = await res.json();
+        if (!res.ok || !json.success) { reaskFuel([0, 1], (json && json.error) || 'Could not read the photos'); return; }
+        var d = json.data || {};
+        // re-ask the specific unclear photo(s) before filling the form
+        var bad = [];
+        if ((d.amount === '' || d.amount == null) && !d.litres) bad.push(0);           // receipt unreadable
+        if (fcamShots[1] && (d.kilometre === '' || d.kilometre == null)) bad.push(1);   // odometer unreadable
+        if (bad.length) { reaskFuel(bad); return; }
+        closeFuelCamera();
+        prefillFromScan(d);
     } catch (e) {
-        showToast('Scan failed: ' + e, 'danger');
+        reaskFuel([0, 1], 'Network problem — please try again');
     } finally {
-        btn.disabled = false;
-        btn.innerHTML = orig;
+        fcamBusy = false;
     }
 }
 
