@@ -90,7 +90,9 @@ async def scan_receipt(request: Request, file: UploadFile = File(...)):
     )
     body = {
         "model": settings.OCR_MODEL,
-        "max_tokens": 500,
+        # Headroom for the model's internal thinking before the JSON (a low cap
+        # truncates the JSON and the scan fails to parse).
+        "max_tokens": 1500,
         "output_config": {"effort": "low"},
         "messages": [{
             "role": "user",

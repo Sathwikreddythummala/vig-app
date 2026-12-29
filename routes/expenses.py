@@ -238,7 +238,9 @@ async def scan_expense_receipt(request: Request, file: UploadFile = File(...)):
     prompt = _scan_prompt()
     body = {
         "model": settings.OCR_MODEL,
-        "max_tokens": 600,
+        # Headroom: the model spends ~400-500 tokens on internal thinking before
+        # emitting the JSON; too low a cap truncates the JSON -> parse 422.
+        "max_tokens": 2000,
         "output_config": {"effort": "low"},
         "messages": [{
             "role": "user",
