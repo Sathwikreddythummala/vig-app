@@ -824,7 +824,7 @@ async function loadRecv(){
             '</div>'+
             '<div class="table-responsive">'+
             '<table class="table table-sm table-hover glass-table mb-0 small">'+
-            '<thead><tr><th>Receive Date</th><th>Payment Month</th><th>Vendor</th><th>Vehicle</th><th>Bill Type</th><th>Amount</th><th>Mode</th><th>Reference</th><th>Description</th><th class="viewer-hide">Actions</th></tr></thead>'+
+            '<thead><tr><th>Receive Date</th><th>Working Month</th><th>Vendor</th><th>Vehicle</th><th>Bill Type</th><th>Amount</th><th>Mode</th><th>Reference</th><th>Description</th><th class="viewer-hide">Actions</th></tr></thead>'+
             '<tbody>'+
             (function(){
                 // group this invoice's rows by Receive Date so a payment that
@@ -833,13 +833,12 @@ async function loadRecv(){
                 rows.forEach(function(r){var dk=r.ReceiveDate||'—';if(!dg[dk]){dg[dk]=[];dord.push(dk);}dg[dk].push(r);});
                 var multi=dord.length>1;
                 function rowHtml(r){
-                    var pm=r.PaymentMonth||(r.ReceiveDate||'').slice(0,7)||'—';
-                    var pmCell = canEdit
-                        ? '<input type="month" class="form-control form-control-sm glass-input" style="width:140px" value="'+pm+'" onchange="savePayMonth(\''+r.ReceivableID+'\',this)">'
-                        : '<span class="badge bg-info text-dark">'+pm+'</span>';
+                    var wmCell = r.WorkingMonth
+                        ? '<span class="badge bg-info text-dark">'+monthName(r.WorkingMonth)+'</span>'
+                        : '<span class="text-muted">—</span>';
                     return '<tr>'+
                         '<td>'+r.ReceiveDate+'</td>'+
-                        '<td>'+pmCell+'</td>'+
+                        '<td>'+wmCell+'</td>'+
                         '<td>'+r.VendorName+'</td>'+
                         '<td>'+(r.VehicleNumber||'—')+'</td>'+
                         '<td>'+(r.BillType||'—')+'</td>'+

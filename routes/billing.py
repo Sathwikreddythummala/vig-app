@@ -528,6 +528,7 @@ async def list_receivables(request: Request, bill_id: str = "", vendor: str = ""
         r["BillType"] = bill.get("BillType", "")
         r["VehicleNumber"] = bill.get("VehicleNumber", r.get("VehicleNumber", ""))
         r["PaymentMonth"] = r.get("PaymentMonth", "") or str(r.get("ReceiveDate", ""))[:7]
+        r["WorkingMonth"] = bill.get("WorkingMonth", "")
     records.sort(key=lambda x: (str(x.get("InvoiceNumber", "")), str(x.get("ReceiveDate", ""))))
     total_received = sum(float(r.get("Amount", 0) or 0) for r in records)
     # invoice-level payment status (all bills of the invoice combined)
