@@ -356,6 +356,9 @@ function prefillExpenseFromScan(d, file) {
     }
     if (ev._ss && ev._ss.refresh) { try { ev._ss.refresh(); } catch(e){} }
 
+    // Driver matched by name — works even with no vehicle (salary/advance), incl. inactive drivers
+    if (d.driver_name) { document.getElementById('expDriver').value = d.driver_name; hl('expDriver'); }
+
     // Category -> sub-category (sub options depend on the category)
     if (d.category) {
         document.getElementById('expCategory').value = d.category;

@@ -107,6 +107,7 @@ def _scan_prompt() -> str:
         '"category": "one of the category names below, or null", '
         '"subcategory": "a sub-category of that category, or null", '
         '"vehicle_numbers": ["each vehicle the payment is for — a full registration number OR just the last-4-digits — found in EITHER the paid-to / recipient name OR the payment message/note; usually one, sometimes two; [] if none"], '
+        '"driver_name": "the DRIVER/person the money is for (e.g. a salary or advance), taken from the paid-to name or the note, WITHOUT words like driver/advance/salary and WITHOUT the vehicle digits (e.g. \'Alok Yadav 2625 driver advance\' -> \'Alok Yadav\'); null if the payment is clearly to a shop/company/vendor", '
         '"expense_for": "Vehicle Expense|Company Expense or null"}\n\n'
         "Categories to choose from (pick the single best fit from the payee name and note):\n"
         f"{cat_help}\n\n"
@@ -132,9 +133,53 @@ def _scan_prompt() -> str:
         "refers to TWO different vehicles (e.g. '0541 tyre rod and 2625 helper', '3393 3547', "
         "'3393/3547'), return BOTH — it's a combined payment to be split across them. Ignore phone "
         "numbers, amounts, dates, UPI IDs and the UTR when looking for vehicle digits. "
+        "driver_name: often a payment (salary/advance) is made directly to a driver and there is NO "
+        "vehicle number at all — in that case give the driver's plain name in driver_name so it can be "
+        "matched to the staff list. "
         "expense_for: 'Vehicle Expense' when it clearly relates to a specific vehicle, else "
         "'Company Expense' for office/general spends. Use null for anything not clearly readable."
     )
+
+
+def _match_driver_name(name: str, drivers: list) -> str:
+    """Match a scanned person's name to a driver in the DB — ACTIVE or INACTIVE
+    (advances are often paid to exited drivers). Returns the canonical DriverName,
+    or '' when there's no confident single match."""
+    import re as _re
+    def _norm(s):
+        return _re.sub(r"\s+", " ", _re.sub(r"[^a-z0-9 ]", " ", str(s or "").lower())).strip()
+    noise = {"driver", "advance", "salary", "adv", "uncle", "bhai", "anna", "sir", "mr",
+             "new", "number", "veh", "vehicle", "diesel", "helper", "payment", "cleaner"}
+    def _tok(s):
+        return [t for t in _norm(s).split() if t and t not in noise and not t.isdigit()]
+    scan = _tok(name)
+    if not scan:
+        return ""
+    scan_set, scan_str = set(scan), " ".join(scan)
+    exact, superset, subset = [], [], []
+    for d in drivers:
+        dn = str(d.get("DriverName") or "").strip()
+        dt = _tok(dn)
+        if not dt:
+            continue
+        dset = set(dt)
+        if " ".join(dt) == scan_str:
+            exact.append(dn)
+        elif dset.issubset(scan_set):        # DB full name sits inside the scanned text
+            superset.append((dn, len(dset)))
+        elif scan_set.issubset(dset):        # scanned (e.g. first name) sits inside DB name
+            subset.append(dn)
+    if len(set(exact)) == 1:
+        return exact[0]
+    if superset:
+        superset.sort(key=lambda x: -x[1])
+        top = superset[0][1]
+        names = {n for n, l in superset if l == top}
+        if len(names) == 1:
+            return superset[0][0]
+    if len(set(subset)) == 1:                 # unambiguous first-name-only match
+        return subset[0]
+    return ""
 
 
 def _build_scan_result(data: dict) -> dict:
@@ -194,9 +239,22 @@ def _build_scan_result(data: dict) -> dict:
     each_amount = ""
     if split and total != "":
         each_amount = round(float(total) / len(matched), 2)
+    # driver by name — works even with NO vehicle (salary/advance); matches inactive drivers too
+    driver_hint = str(data.get("driver_name") or "").strip()
+    if driver_hint.lower() == "null":
+        driver_hint = ""
+    driver_name = ""
+    try:
+        all_drivers = get_all_records("Drivers")
+        driver_name = _match_driver_name(driver_hint, all_drivers) if driver_hint else ""
+        if not driver_name and payee:
+            driver_name = _match_driver_name(payee, all_drivers)
+    except Exception:
+        driver_name = ""
     exp_for = (data.get("expense_for") or "").strip()
     if exp_for not in ("Vehicle Expense", "Company Expense"):
-        exp_for = "Vehicle Expense" if matched else ""
+        # a matched vehicle OR a matched driver means it's a vehicle/driver expense
+        exp_for = "Vehicle Expense" if (matched or driver_name) else ""
     utr = re.sub(r"\s+", "", str(data.get("utr") or "").strip())
     if utr.lower() == "null":
         utr = ""
@@ -213,6 +271,7 @@ def _build_scan_result(data: dict) -> dict:
         "subcategory": subcategory,
         "vehicle_scanned": hints[0] if hints else "",
         "vehicle_number": matched[0] if matched else "",   # '' if no confident match
+        "driver_name": driver_name,                 # matched driver (active or inactive), '' if none
         "vehicles": matched,                        # all matched real vehicles
         "unmatched_vehicles": unmatched,            # hints we couldn't match
         "split": split,
