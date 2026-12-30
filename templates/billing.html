@@ -190,7 +190,7 @@ document.addEventListener('DOMContentLoaded', async function(){
     });
     ['bVendor','filterVendor','filterRecvVendor'].forEach(function(id){
         var s=document.getElementById(id);
-        allVendors.filter(v=>v.Status==='Active').forEach(v=>{s.innerHTML+='<option value="'+v.VendorName+'">'+v.VendorName+'</option>';});
+        allVendors.filter(v=>String(v.Status||'').trim().toLowerCase()==='active').forEach(v=>{s.innerHTML+='<option value="'+v.VendorName+'">'+v.VendorName+'</option>';});
     });
     renderVendorChecklist();
     loadBills();
