@@ -457,17 +457,26 @@ body::after {
     .glass-card { padding: 14px; border-radius: 14px; }
     .glass-card:hover { transform: none; }
     .navbar-title { font-size: 1rem; }
-    /* Filter/action bars: every flex group wraps and controls go full-width,
-       so a toolbar never forces the page wider than the phone screen */
+    /* Filter/action bars never force the page wider than the phone screen */
     .glass-card .d-flex { flex-wrap: wrap; }
+    /* Dropdowns and plain text filters fill the row and stack cleanly */
     .glass-card .form-select.glass-input,
-    .glass-card input.glass-input,
     .glass-card .ms-filter,
-    .glass-card .ms-filter-btn { width: 100% !important; min-width: 0; }
+    .glass-card .ms-filter-btn,
+    .glass-card .ss-wrap,
+    .glass-card input.glass-input:not([type="month"]):not([type="date"]) {
+        width: 100% !important; min-width: 0; flex: 1 1 100%;
+    }
+    /* Month/date pickers flex to fill the space beside their nav arrows (one row) */
+    .glass-card input.glass-input[type="month"],
+    .glass-card input.glass-input[type="date"] {
+        width: auto !important; min-width: 0; flex: 1 1 130px;
+    }
     /* nested filter sub-groups (e.g. month-range pickers) take a full row */
     .glass-card .d-flex.flex-wrap > .d-flex { width: 100%; }
-    .glass-card .d-flex.flex-wrap > .btn,
-    .glass-card .d-flex.gap-2 > .btn { flex: 1 1 auto; }
+    /* Buttons keep their natural size and simply wrap — icon buttons (the month
+       prev/next arrows, the filter funnel) must never stretch to full width */
+    .glass-card .d-flex .btn { flex: 0 0 auto; }
     /* Tables never widen the page — they scroll inside their card */
     .table-responsive { -webkit-overflow-scrolling: touch; }
     .glass-table { min-width: 640px; }
@@ -486,9 +495,89 @@ body::after {
     .glass-card { padding: 12px; border-radius: 12px; }
     .stat-card { gap: 10px; }
     .stat-icon { width: 44px; height: 44px; font-size: 1.2rem; border-radius: 10px; }
+    .stat-info { min-width: 0; }
     .stat-info h3, .stat-info h4 { font-size: 1.1rem; }
     .navbar-title { font-size: 0.9rem; }
     .user-avatar { width: 32px; height: 32px; }
-    /* dashboard stat columns: 2-up instead of cramped 4-up */
-    .row.g-3 > [class*="col-xl-3"] { flex: 0 0 50%; max-width: 50%; }
+    /* Dashboard stat cards go full-width on small phones so large rupee
+       figures (lakhs/crores) are never truncated — matches Billing/Fuel. */
+    .row.g-3 > [class*="col-xl-3"] { flex: 0 0 100%; max-width: 100%; }
 }
+
+/* ============================================================
+   App shell — makes the installed PWA look & feel like a native app
+   ============================================================ */
+
+/* Status-bar / notch safe area for the top bar (installed on a phone) */
+.top-navbar {
+    padding-top: env(safe-area-inset-top);
+    height: calc(var(--topbar-height) + env(safe-area-inset-top));
+}
+
+/* App-style bottom navigation — hidden on desktop */
+.bottom-nav { display: none; }
+
+@media (max-width: 991.98px) {
+    .bottom-nav {
+        display: flex;
+        position: fixed;
+        left: 0; right: 0; bottom: 0;
+        z-index: 998;                 /* below the drawer (1000) + its backdrop (999) */
+        background: rgba(255, 253, 231, 0.94);
+        -webkit-backdrop-filter: blur(18px);
+        backdrop-filter: blur(18px);
+        border-top: 1px solid var(--glass-border);
+        padding-bottom: env(safe-area-inset-bottom);   /* home-indicator clearance */
+        box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.06);
+    }
+    .bn-item {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 8px 2px 7px;
+        background: none;
+        border: 0;
+        color: #8a6d00;
+        font-size: 0.66rem;
+        font-weight: 600;
+        line-height: 1;
+        text-decoration: none;
+        -webkit-tap-highlight-color: transparent;
+        transition: color .15s, transform .1s;
+    }
+    .bn-item i {
+        font-size: 1.3rem;
+        transition: background .15s, padding .15s;
+    }
+    .bn-item.active { color: #B8860B; }
+    .bn-item.active i {                /* pill behind the active icon, like a native tab */
+        background: rgba(255, 193, 7, 0.30);
+        border-radius: 14px;
+        padding: 3px 15px;
+    }
+    .bn-item:active { transform: scale(0.92); }
+
+    /* keep page content clear of the fixed bar; clip any stray horizontal
+       overflow (e.g. on narrow <375px phones) without breaking the sticky
+       top bar — clip only the x-axis so dropdowns still open downward */
+    .content-area {
+        padding-bottom: calc(74px + env(safe-area-inset-bottom));
+        overflow-x: clip;
+    }
+}
+
+/* Feels-like-an-app touches when launched as an installed app */
+@media (display-mode: standalone) {
+    body { overscroll-behavior-y: none; }   /* no browser rubber-band / pull-to-refresh */
+    .top-navbar, .bottom-nav, .sidebar, .sidebar-toggle, .nav-link, .bn-item,
+    .btn, .user-info, .alert-bell, .stat-card {
+        -webkit-user-select: none; user-select: none;   /* chrome shouldn't select like text */
+    }
+    a, button { -webkit-tap-highlight-color: transparent; }
+}
+
+/* Smooth momentum scrolling on touch surfaces */
+.content-area, .sidebar-nav, .table-responsive { -webkit-overflow-scrolling: touch; }

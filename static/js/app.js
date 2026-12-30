@@ -80,7 +80,9 @@ function getFilterValues(selectId) {
 }
 
 function makeMultiSelect(sel) {
-    if (!sel || sel._msSel || sel.multiple) return;
+    // Selects explicitly marked `searchable` are handled by makeSearchableSelect
+    // (type-ahead) — don't ALSO wrap them as a multi-select, or the control renders twice.
+    if (!sel || sel._msSel || sel.multiple || sel.classList.contains('searchable')) return;
     var selected = new Set();
     sel._msSel = selected;
     var allLabel = (sel.options[0] && !sel.options[0].value) ? sel.options[0].text : 'All';
@@ -480,7 +482,7 @@ document.addEventListener('DOMContentLoaded', function () { makeTablesSortable()
     // Enhances a <select> into a type-to-pick combobox while keeping the
     // native select in the DOM as the value source (graceful fallback).
     function makeSearchableSelect(sel) {
-        if (!sel || sel.multiple || sel._ss || sel.dataset.noSearch === '1') return;
+        if (!sel || sel.multiple || sel._ss || sel._msSel || sel.dataset.noSearch === '1') return;
         if (sel.options.length < 6) return;            // short lists don't need it
         var wrap = document.createElement('div');
         wrap.className = 'ss-wrap';
