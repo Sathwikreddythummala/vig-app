@@ -78,6 +78,7 @@ async def list_bills(
     vehicle: str = "",
     vendor: str = "",
     status: str = "",
+    invoice: str = "",
     page: int = 1,
     per_page: int = 25,
 ):
@@ -86,14 +87,20 @@ async def list_bills(
         return JSONResponse({"error": "Unauthorized"}, 401)
     all_records = get_all_records("Billing")
     records = list(all_records)
-    if month:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) == month]
-    if working_month:
-        records = [r for r in records if str(r.get("WorkingMonth", "")) == working_month]
-    if date_from:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) >= date_from[:7]]
-    if date_to:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) <= date_to[:7]]
+    inv_q = invoice.strip().upper()
+    if inv_q:
+        # Invoice search spans every period — ignore the month/working/date filters
+        # so an invoice can be found whatever month is currently selected.
+        records = [r for r in records if inv_q in str(r.get("InvoiceNumber", "")).strip().upper()]
+    else:
+        if month:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) == month]
+        if working_month:
+            records = [r for r in records if str(r.get("WorkingMonth", "")) == working_month]
+        if date_from:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) >= date_from[:7]]
+        if date_to:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) <= date_to[:7]]
     from utils.filters import filter_multi
     records = filter_multi(records, "VehicleNumber", vehicle)
     records = filter_multi(records, "VendorName", vendor)
@@ -157,19 +164,24 @@ async def list_bills(
 
 
 def _filter_bills(all_records, month="", working_month="", date_from="", date_to="",
-                  vehicle="", vendor="", status=""):
+                  vehicle="", vendor="", status="", invoice=""):
     """Apply the Billing list filters (shared by list + exports). Period filters
-    use PaymentMonth (falling back to InvoiceDate's month), matching the list."""
+    use PaymentMonth (falling back to InvoiceDate's month), matching the list.
+    An invoice search spans every period (month/date filters are ignored)."""
     from utils.filters import filter_multi
     records = list(all_records)
-    if month:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) == month]
-    if working_month:
-        records = [r for r in records if str(r.get("WorkingMonth", "")) == working_month]
-    if date_from:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) >= date_from[:7]]
-    if date_to:
-        records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) <= date_to[:7]]
+    inv_q = (invoice or "").strip().upper()
+    if inv_q:
+        records = [r for r in records if inv_q in str(r.get("InvoiceNumber", "")).strip().upper()]
+    else:
+        if month:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) == month]
+        if working_month:
+            records = [r for r in records if str(r.get("WorkingMonth", "")) == working_month]
+        if date_from:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) >= date_from[:7]]
+        if date_to:
+            records = [r for r in records if (str(r.get("PaymentMonth", "")) or str(r.get("InvoiceDate", ""))[:7]) <= date_to[:7]]
     records = filter_multi(records, "VehicleNumber", vehicle)
     records = filter_multi(records, "VendorName", vendor)
     records = filter_multi(records, "PaymentStatus", status)
@@ -198,7 +210,7 @@ _EXPORT_NUM = ["FixedAmount", "VariableAmount", "Tollgates", "TrafficChallan", "
 @router.get("/api/export/excel")
 async def export_bills_excel(
     request: Request, month: str = "", working_month: str = "", date_from: str = "",
-    date_to: str = "", vehicle: str = "", vendor: str = "", status: str = "",
+    date_to: str = "", vehicle: str = "", vendor: str = "", status: str = "", invoice: str = "",
 ):
     user = get_user(request)
     if not user:
@@ -206,7 +218,7 @@ async def export_bills_excel(
     import io
     from fastapi.responses import StreamingResponse
     from utils.exports import to_numeric_df, filtered_filename
-    bills = _filter_bills(get_all_records("Billing"), month, working_month, date_from, date_to, vehicle, vendor, status)
+    bills = _filter_bills(get_all_records("Billing"), month, working_month, date_from, date_to, vehicle, vendor, status, invoice)
     data = [{c: b.get(c, "") for c in _EXPORT_COLS} for b in bills]
     df = to_numeric_df(data or [{c: "" for c in _EXPORT_COLS}], _EXPORT_NUM)[_EXPORT_COLS]
     buf = io.BytesIO()
@@ -225,7 +237,7 @@ async def export_bills_excel(
 @router.get("/api/export/pdf")
 async def export_bills_pdf(
     request: Request, month: str = "", working_month: str = "", date_from: str = "",
-    date_to: str = "", vehicle: str = "", vendor: str = "", status: str = "",
+    date_to: str = "", vehicle: str = "", vendor: str = "", status: str = "", invoice: str = "",
 ):
     user = get_user(request)
     if not user:
@@ -237,7 +249,7 @@ async def export_bills_pdf(
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
     from utils.exports import filtered_filename
-    bills = _filter_bills(get_all_records("Billing"), month, working_month, date_from, date_to, vehicle, vendor, status)
+    bills = _filter_bills(get_all_records("Billing"), month, working_month, date_from, date_to, vehicle, vendor, status, invoice)
 
     def safe(v, limit=22):
         return str(v or "").encode("ascii", "ignore").decode("ascii")[:limit]

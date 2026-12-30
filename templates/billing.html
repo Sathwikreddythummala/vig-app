@@ -29,6 +29,7 @@
             <select class="form-select glass-input" id="filterVehicle" style="width:155px"><option value="">All Vehicles</option></select>
             <select class="form-select glass-input" id="filterVendor" style="width:155px"><option value="">All Vendors</option></select>
             <select class="form-select glass-input" id="filterStatus" style="width:125px"><option value="">All Status</option><option>Pending</option><option>Partial</option><option>Paid</option></select>
+            <input type="text" class="form-control glass-input" id="filterInvoice" style="width:160px" placeholder="Search invoice #…" oninput="debouncedBillSearch()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadBills();}">
             <button class="btn btn-warning btn-sm" onclick="loadBills()"><i class="bi bi-funnel"></i></button>
         </div>
         <div class="d-flex gap-2">
@@ -339,15 +340,18 @@ function billExportParams(){
         date_to:document.getElementById('filterDateTo').value,
         vehicle:document.getElementById('filterVehicle').value,
         vendor:document.getElementById('filterVendor').value,
-        status:document.getElementById('filterStatus').value
+        status:document.getElementById('filterStatus').value,
+        invoice:document.getElementById('filterInvoice').value
     });
 }
+var _billSearchTimer;
+function debouncedBillSearch(){ clearTimeout(_billSearchTimer); _billSearchTimer=setTimeout(function(){ loadBills(); }, 300); }
 function exportBillsExcel(){ window.open('/billing/api/export/excel?'+billExportParams()); }
 function exportBillsPDF(){ window.open('/billing/api/export/pdf?'+billExportParams()); }
 
 async function loadBills(page){
     currentPage=page||1;
-    var params=new URLSearchParams({page:currentPage,per_page:1000,month:document.getElementById('filterMonth').value,working_month:document.getElementById('filterWorkMonth').value,date_from:document.getElementById('filterDateFrom').value,date_to:document.getElementById('filterDateTo').value,vehicle:document.getElementById('filterVehicle').value,vendor:document.getElementById('filterVendor').value,status:document.getElementById('filterStatus').value});
+    var params=new URLSearchParams({page:currentPage,per_page:1000,month:document.getElementById('filterMonth').value,working_month:document.getElementById('filterWorkMonth').value,date_from:document.getElementById('filterDateFrom').value,date_to:document.getElementById('filterDateTo').value,vehicle:document.getElementById('filterVehicle').value,vendor:document.getElementById('filterVendor').value,status:document.getElementById('filterStatus').value,invoice:document.getElementById('filterInvoice').value});
     var res=await fetch('/billing/api/list?'+params);
     var data=await res.json();
     allBills=data.bills||[];
